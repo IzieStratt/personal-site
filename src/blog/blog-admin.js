@@ -26,13 +26,16 @@ const readJson = async (request) => JSON.parse(new TextDecoder().decode(await re
 // state-changing requests must come from our own page (SameSite cookies + Origin + a header a cross-site form can't send)
 const sameOrigin = (request) => request.headers.get('origin') === ORIGIN && request.headers.get('x-blog') === '1'
 
-// ---- sign-in: the editor's own passkey, or an izie account (account.izie.top) that is an admin
-const signedIn = async (request, env) => (await isSignedIn(request, env)) || !!(await currentAccount(request, env))?.is_admin
-// adding an editor passkey outlives the izie session, so through an izie admin it needs a passkey check in the last 10 minutes
+// ---- sign-in: the editor's own passkey, or the izie account (handle "izie", account.izie.top). Nobody else gets in,
+// including other izie accounts, even admins. The handle is reserved at signup, so only izie can hold it.
+const IZIE_HANDLE = 'izie'
+const isIzie = (account) => account?.handle === IZIE_HANDLE
+const signedIn = async (request, env) => (await isSignedIn(request, env)) || isIzie(await currentAccount(request, env))
+// adding an editor passkey outlives the izie session, so through the izie account it needs a passkey check in the last 10 minutes
 const canAddPasskey = async (request, env) => {
   if (await isSignedIn(request, env)) return true
   const a = await currentAccount(request, env)
-  return !!a?.is_admin && Date.now() - (a.session_auth_at || 0) < 10 * 60_000
+  return isIzie(a) && Date.now() - (a.session_auth_at || 0) < 10 * 60_000
 }
 
 async function setupOpen(env) {
@@ -47,7 +50,8 @@ async function handleAuth(request, env, parts) {
   const [step, action] = parts
   if (step === 'status') {
     const account = await currentAccount(request, env)
-    return json({ enrolled: (await passkeyCount(env)) > 0, signedIn: await signedIn(request, env), account: account ? { handle: account.handle, admin: !!account.is_admin } : null })
+    // izie: the izie account itself is signed in (the front page shows the "make post" button only then)
+    return json({ enrolled: (await passkeyCount(env)) > 0, signedIn: await signedIn(request, env), izie: isIzie(account), account: account ? { handle: account.handle, admin: !!account.is_admin } : null })
   }
   if (step === 'register' && action === 'options' && request.method === 'POST') {
     const body = await readJson(request)
