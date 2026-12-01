@@ -13,11 +13,6 @@ async function api(method, url, body, raw) {
   return data
 }
 
-// ---- passkeys (WebAuthn). The server checks everything; this only moves bytes between the browser and the API.
-const b64u = {
-  enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
-  dec: (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0)),
-}
 const postJson = (url, body) => api('POST', url, body || {})
 
 function showSignin(message) {
@@ -27,64 +22,17 @@ function showSignin(message) {
   if (message) $('signin-status').textContent = message
 }
 
-async function enroll() {
-  const setup = $('setup-code').value
-  const { challengeId, options } = await postJson('/api/auth/register/options', { setup })
-  const cred = await navigator.credentials.create({
-    publicKey: {
-      ...options,
-      challenge: b64u.dec(options.challenge),
-      user: { ...options.user, id: b64u.dec(options.user.id) },
-      excludeCredentials: options.excludeCredentials.map((c) => ({ ...c, id: b64u.dec(c.id) })),
-    },
-  })
-  await postJson('/api/auth/register/verify', {
-    setup, challengeId, id: cred.id,
-    response: { clientDataJSON: b64u.enc(cred.response.clientDataJSON), attestationObject: b64u.enc(cred.response.attestationObject) },
-  })
-  $('signin-status').textContent = 'passkey saved. signing you in...'
-  await boot()
-}
-
-async function login() {
-  const { challengeId, options } = await postJson('/api/auth/login/options')
-  const cred = await navigator.credentials.get({ publicKey: { ...options, challenge: b64u.dec(options.challenge) } })
-  await postJson('/api/auth/login/verify', {
-    challengeId, id: cred.id,
-    response: {
-      clientDataJSON: b64u.enc(cred.response.clientDataJSON),
-      authenticatorData: b64u.enc(cred.response.authenticatorData),
-      signature: b64u.enc(cred.response.signature),
-      userHandle: cred.response.userHandle ? b64u.enc(cred.response.userHandle) : null,
-    },
-  })
-  await boot()
-}
-
-// signed in once, can add more passkeys (e.g. a second device) from the sign-in panel
+// only the izie account gets in (src/blog/blog-admin.js). the server checks everything; this only shows or hides the editor.
 async function boot() {
   const st = await fetch('/api/auth/status', { headers: { 'x-blog': '1' } }).then((r) => r.json())
-  if (!st.signedIn) {
-    $('signin-status').textContent = ''
-    $('setup').hidden = st.enrolled
-    $('login-actions').hidden = !st.enrolled
-    $('signin-hint').textContent = st.enrolled
-      ? 'use your passkey (your device\'s fingerprint, face or screen lock).'
-      : 'no passkey yet. enter the setup code once to create the first one on this device.'
-    return showSignin()
-  }
+  if (!st.signedIn) return showSignin(st.account ? 'that account cannot write here.' : '')
   $('signin').hidden = true
   $('app').hidden = false
   $('signout').hidden = false
   await init()
 }
 
-$('enroll').addEventListener('click', () => guard(enroll))
-$('login').addEventListener('click', () => guard(login))
 $('signout').addEventListener('click', async () => { await postJson('/api/auth/logout').catch(() => {}); location.reload() })
-async function guard(fn) {
-  try { await fn() } catch (e) { $('signin-status').textContent = e.name === 'NotAllowedError' ? 'the passkey prompt was cancelled.' : e.message }
-}
 
 const nowLocal = () => {
   const d = new Date()

@@ -337,6 +337,8 @@ async function savePasskey(env, accountId, pk, label) {
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{1,23}$/
 // names nobody can take or show, so no one passes as the site owner (admins can still make these for people)
+// the izie account (handle izie) is the only admin: it alone can use the admin page, the blog editor, and reserved names
+export const isIzie = (a) => a?.handle === 'izie'
 const RESERVED = /^(izie|izzie|admin|administrator|root|owner|mod|moderator|staff|support|system|official|izie[-_.]?top)$/
 const reserved = (s) => RESERVED.test(String(s).toLowerCase().replace(/[^a-z0-9_.-]/g, ''))
 const cleanName = (s) => String(s || '').trim().replace(/\s+/g, ' ').slice(0, 40)
@@ -428,7 +430,7 @@ async function profile(env, a) {
     name: a.display_name,
     created: a.created,
     manualVerified: !!a.manual_verified,
-    admin: !!a.is_admin,
+    admin: isIzie(a),
     verified: !!a.manual_verified || doms.some((d) => d.verified_at),
     passkeys: keys.results,
     domains: doms,
@@ -600,7 +602,7 @@ export async function handleAccount(request, env, url) {
     if (p[0] === 'me' && m === 'PUT') {
       const name = cleanName(body.name)
       if (!name) return fail(400, 'name needs 1-40 characters')
-      if (reserved(name) && !a.is_admin) return fail(400, 'that name is reserved, pick another')
+      if (reserved(name) && !isIzie(a)) return fail(400, 'that name is reserved, pick another')
       await env.COMMENTS.prepare('UPDATE accounts SET display_name = ? WHERE id = ?').bind(name, a.id).run()
       return json({ ok: true })
     }
@@ -643,7 +645,7 @@ export async function handleAccount(request, env, url) {
     if (p[0] === 'domains') {
       const domain = cleanDomain(p[1] ? decodeURIComponent(p[1]) : body.domain)
       if (!domain) return fail(400, "that doesn't look like a domain (like example.com)")
-      if ((domain === 'izie.top' || domain.endsWith('.izie.top')) && !a.is_admin) return fail(400, "izie.top addresses can't be claimed")
+      if ((domain === 'izie.top' || domain.endsWith('.izie.top')) && !isIzie(a)) return fail(400, "izie.top addresses can't be claimed")
       if (!p[1] && m === 'POST' && (await publicSuffix(domain)) === domain) {
         return fail(400, `${domain} is shared by lots of people (it's a public suffix), so it can't be claimed whole. add your own name under it, like you.${domain}`)
       }
@@ -666,9 +668,9 @@ export async function handleAccount(request, env, url) {
       }
     }
 
-    // site admin (accounts.is_admin): the same controls as the blog editor's accounts list
+    // the izie account's admin page (only izie; see isIzie)
     if (p[0] === 'admin') {
-      if (!a.is_admin) return fail(403, 'admins only')
+      if (!isIzie(a)) return fail(403, 'izie only')
       if (p[1] === 'accounts') return await adminAccounts(request, env, p.slice(2), body, a)
     }
     if (p[0] === 'notices' && p[1] && m === 'DELETE') {
