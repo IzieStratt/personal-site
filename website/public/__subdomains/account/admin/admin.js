@@ -1,5 +1,5 @@
-// account.izie.top/admin/: find, verify, create and promote accounts. The API (/api/admin/*) checks is_admin
-// on every call; this page only decides what to draw.
+// account.izie.top/admin/: find, verify and create accounts. Only the izie account can use it; the API (/api/admin/*)
+// checks that on every call, this page only decides what to draw.
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 const HANDLE = /^[a-z0-9][a-z0-9_-]{1,23}$/
@@ -68,7 +68,7 @@ function card(a, claim) {
   ].filter(Boolean)
   li.innerHTML = `
     <p class="meta"><strong>@${esc(a.handle)}</strong> · ${esc(a.display_name)}
-      ${a.is_admin ? ' · <span class="ok">admin</span>' : ''}${a.manual_verified ? ' · <span class="ok">✓ verified by hand</span>' : a.domains ? ' · <span class="ok">✓ domain</span>' : ''}</p>
+      ${a.manual_verified ? ' · <span class="ok">✓ verified by hand</span>' : a.domains ? ' · <span class="ok">✓ domain</span>' : ''}</p>
     <p class="hint">${bits.map(esc).join(' · ')}</p>
     <label><span>internal note</span><input type="text" maxlength="500" placeholder="who is this?" value="${esc(a.manual_note || '')}"></label>
     <div class="actions"></div>
@@ -94,12 +94,6 @@ function card(a, claim) {
   if (a.manual_verified) btn('unverify', async () => {
     await api('PUT', `admin/accounts/${encodeURIComponent(a.id)}`, { verified: false, note: input.value })
     say('unverified')
-    await refresh()
-  })
-  if (a.id !== me.id) btn(a.is_admin ? 'remove admin' : 'make admin', async () => {
-    if (!a.is_admin && !confirm(`make @${a.handle} an admin? they'll be able to do everything you can, including the blog editor.`)) return
-    await api('PUT', `admin/accounts/${encodeURIComponent(a.id)}/admin`, { admin: !a.is_admin })
-    say(a.is_admin ? 'admin removed' : `@${a.handle} is an admin`)
     await refresh()
   })
   btn(a.passkeys ? 'new sign-in link' : 'sign-in link', async () => {
