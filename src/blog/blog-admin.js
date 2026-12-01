@@ -1,9 +1,9 @@
 // Online blog editor + comment moderation for blog.izie.top (routed from worker.js).
-// Sign-in is a passkey (blog-passkeys.js). Writes go to the repo through the GitHub API (blog-github.js);
+// Sign-in is the izie account only (account.izie.top). Writes go to the repo through the GitHub API (blog-github.js);
 // the blog-build workflow builds the pages and archives links after each push. Moderation reads D1 directly.
-import { ORIGIN, creationOptions, createSession, endSession, finishLogin, finishRegistration, isSignedIn, newChallenge, passkeyCount, randomB64u, requestOptions, timingSafeEqual } from './blog-passkeys.js'
+import { ORIGIN, endSession } from './blog-passkeys.js'
 import { deleteFile, fileSha, gitBlobSha, listDir, putFile, readText } from './blog-github.js'
-import { currentAccount, endAccountSession } from '../account/account.js'
+import { currentAccount, endAccountSession, isIzie } from '../account/account.js'
 import { COMMENT_SETTINGS, parsePost, serializePost, slugify, tagSlug } from '../../blog/post-format.js'
 
 const POSTS_DIR = 'blog/posts'
@@ -26,60 +26,16 @@ const readJson = async (request) => JSON.parse(new TextDecoder().decode(await re
 // state-changing requests must come from our own page (SameSite cookies + Origin + a header a cross-site form can't send)
 const sameOrigin = (request) => request.headers.get('origin') === ORIGIN && request.headers.get('x-blog') === '1'
 
-// ---- sign-in: the editor's own passkey, or the izie account (handle "izie", account.izie.top). Nobody else gets in,
-// including other izie accounts, even admins. The handle is reserved at signup, so only izie can hold it.
-const IZIE_HANDLE = 'izie'
-const isIzie = (account) => account?.handle === IZIE_HANDLE
-const signedIn = async (request, env) => (await isSignedIn(request, env)) || isIzie(await currentAccount(request, env))
-// adding an editor passkey outlives the izie session, so through the izie account it needs a passkey check in the last 10 minutes
-const canAddPasskey = async (request, env) => {
-  if (await isSignedIn(request, env)) return true
-  const a = await currentAccount(request, env)
-  return isIzie(a) && Date.now() - (a.session_auth_at || 0) < 10 * 60_000
-}
-
-async function setupOpen(env) {
-  return (await passkeyCount(env)) === 0
-}
-
-function setupCodeOk(env, given) {
-  return typeof env.BLOG_ADMIN_SETUP === 'string' && env.BLOG_ADMIN_SETUP.length >= 24 && timingSafeEqual(String(given || ''), env.BLOG_ADMIN_SETUP)
-}
+// ---- sign-in: the izie account (account.izie.top, handle "izie") and nobody else. The editor has no passkeys of its own.
+// The handle is reserved at signup, so only izie can hold it.
+const signedIn = async (request, env) => isIzie(await currentAccount(request, env))
 
 async function handleAuth(request, env, parts) {
-  const [step, action] = parts
+  const [step] = parts
   if (step === 'status') {
     const account = await currentAccount(request, env)
     // izie: the izie account itself is signed in (the front page shows the "make post" button only then)
-    return json({ enrolled: (await passkeyCount(env)) > 0, signedIn: await signedIn(request, env), izie: isIzie(account), account: account ? { handle: account.handle, admin: !!account.is_admin } : null })
-  }
-  if (step === 'register' && action === 'options' && request.method === 'POST') {
-    const body = await readJson(request)
-    // the very first passkey needs the one-time setup code; after that only a signed-in session can add one
-    const first = await setupOpen(env)
-    if (first ? !setupCodeOk(env, body.setup) : !(await canAddPasskey(request, env))) return json({ error: 'sign in first' }, 403)
-    const { id, challenge } = await newChallenge(env, 'register')
-    const existing = await env.COMMENTS.prepare('SELECT id FROM passkeys').all()
-    return json({ challengeId: id, options: creationOptions(challenge, randomB64u(16), existing.results.map((r) => r.id)) })
-  }
-  if (step === 'register' && action === 'verify' && request.method === 'POST') {
-    const body = await readJson(request)
-    const first = await setupOpen(env)
-    if (first ? !setupCodeOk(env, body.setup) : !(await canAddPasskey(request, env))) return json({ error: 'sign in first' }, 403)
-    await finishRegistration(env, body)
-    if (!first) return json({ ok: true })
-    // the setup code was just used, so the first passkey also signs this browser in
-    const { cookie } = await createSession(env)
-    return json({ ok: true }, 200, { 'set-cookie': cookie })
-  }
-  if (step === 'login' && action === 'options' && request.method === 'POST') {
-    if ((await passkeyCount(env)) === 0) return json({ error: 'no passkey yet' }, 400)
-    const { id, challenge } = await newChallenge(env, 'login')
-    return json({ challengeId: id, options: requestOptions(challenge) })
-  }
-  if (step === 'login' && action === 'verify' && request.method === 'POST') {
-    const { cookie } = await finishLogin(env, await readJson(request))
-    return json({ ok: true }, 200, { 'set-cookie': cookie })
+    return json({ signedIn: isIzie(account), izie: isIzie(account), account: account ? { handle: account.handle, admin: isIzie(account) } : null })
   }
   if (step === 'logout' && request.method === 'POST') {
     // signs out of the izie account too, since that also opens the editor
@@ -235,7 +191,7 @@ export async function handleBlogAdmin(request, env, url) {
 
   const [, , head, ...rest] = p.split('/')
   if (!PROTECTED.includes(head)) return json({ error: 'not found' }, 404)
-  if (!(await signedIn(request, env))) return json({ error: 'sign in with your passkey first' }, 401)
+  if (!(await signedIn(request, env))) return json({ error: 'sign in with the izie account first' }, 401)
   if (request.method !== 'GET' && !sameOrigin(request)) return json({ error: 'bad origin' }, 403)
 
   try {
