@@ -692,7 +692,7 @@ export async function handleAccount(request, env, url) {
   }
 }
 
-// ---- admin (account.izie.top/admin/; only accounts with is_admin)
+// ---- admin (account.izie.top/admin/; only the izie account, see isIzie)
 const CLAIM_MS = 7 * 86400_000
 const claimUrl = (id) => `${ACCOUNT_ORIGIN}/?claim=${id}`
 
@@ -739,15 +739,9 @@ export async function adminAccounts(request, env, parts, body, me) {
     await db.prepare('INSERT INTO account_notices (account_id, body, sender, created) VALUES (?, ?, ?, ?)').bind(target, text, me.handle, now()).run()
     return json({ ok: true, sent: 1 })
   }
-  if (parts[0] && parts[1] === 'admin' && request.method === 'PUT') {
-    const id = decodeURIComponent(parts[0])
-    if (!body.admin && id === me.id) return json({ error: "you can't remove your own admin. ask another admin" }, 400)
-    await db.prepare('UPDATE accounts SET is_admin = ? WHERE id = ?').bind(body.admin ? 1 : 0, id).run()
-    return json({ ok: true })
-  }
   if (!parts[0] && request.method === 'GET') {
     const { results } = await db.prepare(`
-      SELECT a.id, a.handle, a.display_name, a.created, a.is_admin, a.manual_verified, a.manual_note, a.manual_at,
+      SELECT a.id, a.handle, a.display_name, a.created, a.manual_verified, a.manual_note, a.manual_at,
         (SELECT group_concat(domain, ' ') FROM account_domains d WHERE d.account_id = a.id AND d.verified_at IS NOT NULL) AS domains,
         (SELECT group_concat(service || ':' || COALESCE(label, external_id), ' · ') FROM account_links l WHERE l.account_id = a.id) AS links,
         (SELECT COUNT(*) FROM comments c WHERE c.account_id = a.id) AS comments,
