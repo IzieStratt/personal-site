@@ -10,6 +10,11 @@ The editor's **publish** button saves the post, commits only the blog's files (p
 - Attached images/files go to `website/public/cdn/blog/<year>/`.
 - Every external link is snapshotted to `website/public/cdn/archives/websites/<site>_<yyyymmdd-hhmmss>/` the first time a post is saved with it
   (index in `blog/archives.json`), and shown with a superscript "archive" link. Tick "re-archive links" to take a fresh snapshot.
+- X links can't be mirrored, because x.com renders in JavaScript. `blog/x.js` is our own small reader instead: no login and no third-party service, just the public endpoints X's embeds use (the same ones yt-dlp reads).
+  - `x.com/<user>/status/<id>`: archived as one card with its text, photos, mp4 video, quoted post and avatar. The raw response is kept as `tweet.json`.
+  - `x.com/<user>`: archived as a page of the latest 30 posts, each with its media. The raw timeline is kept as `posts.json`.
+  - Pages are plain HTML and CSS with no scripts. Videos over 25MB are skipped and listed in `archive.json`.
+  - Deleted, suspended or private posts and accounts fail with X's message and get retried on the next build.
 - Nutshell: `[:text](#Heading)` or `[:text](https://site/page#Heading)`. The script is self-hosted at `cdn/nutshell/nutshell.js`.
 - In a post, `#` is rendered as an h2 (the title is the h1).
 

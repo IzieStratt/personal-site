@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { xTarget, fetchPost, fetchProfile, mediaOf } from './x.js'
 
 const UA = 'Mozilla/5.0 (compatible; izie-blog-archiver/1.0; +https://blog.izie.top)'
 const LIMIT = { file: 25 << 20, total: 120 << 20, files: 250, pages: 30, depth: 2, timeout: 20000, parallel: 6 }
@@ -120,14 +121,9 @@ async function get(url) {
   return { buf, type, mime: type.split(';')[0].trim().toLowerCase(), url: res.url }
 }
 
-export async function archiveUrl(input, archivesDir) {
-  const start = new URL(input)
-  if (!/^https?:$/.test(start.protocol)) throw new Error('only http(s) links can be archived')
-
-  const first = await get(start.href)
-  const at = new Date()
+// one folder per snapshot: <site>_<utc stamp>, with -2, -3... if two land in the same second
+async function newArchiveDir(archivesDir, site, at) {
   const stamp = at.toISOString().replace(/\.\d+Z$/, '').replace(/[-:]/g, '').replace('T', '-')
-  const site = start.hostname.replace(/^www\./, '').replace(/[^a-z0-9.-]/gi, '-')
   let name = `${site}_${stamp}`
   await mkdir(archivesDir, { recursive: true })
   for (let n = 2; ; n++) {
@@ -136,7 +132,191 @@ export async function archiveUrl(input, archivesDir) {
       name = `${site}_${stamp}-${n}`
     }
   }
-  const outDir = path.join(archivesDir, name)
+  return { name, outDir: path.join(archivesDir, name) }
+}
+
+// ---- X / Twitter ----
+// X pages are scripts, so mirroring them keeps nothing. Posts and profiles are read with ./x.js and
+// written as static pages: plain HTML and CSS, no scripts, with the media copied next to them.
+const PROFILE_POSTS = 30
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4' }
+const when = (iso) => {
+  const d = new Date(iso)
+  return isNaN(d) ? '' : `${d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })} UTC`
+}
+
+function tweetText(t) {
+  let text = t.full_text ?? t.text ?? ''
+  for (const m of t.entities?.media ?? []) text = text.replace(m.url, '')   // the picture is shown below, not as a link
+  let html = esc(text)
+  for (const u of t.entities?.urls ?? []) html = html.replace(esc(u.url), `<a href="${esc(u.expanded_url)}">${esc(u.display_url ?? u.expanded_url)}</a>`)
+  return html.trim().replace(/\n/g, '<br>')
+}
+
+// downloads each url once (avatars repeat across posts); `rel` is the path without extension
+function saver(outDir, skipped, saved) {
+  const done = new Map()
+  let total = 0
+  return async (url, rel) => {
+    if (done.has(url)) return done.get(url)
+    let file = null
+    if (total >= LIMIT.total) skipped.push(`${url} (archive is full)`)
+    else {
+      try {
+        const r = await get(url)
+        total += r.buf.length
+        const ext = EXT[r.mime] ?? (path.posix.extname(new URL(url).pathname).slice(1) || 'bin')
+        file = `${rel}.${ext}`
+        await mkdir(path.dirname(path.join(outDir, file)), { recursive: true })
+        await writeFile(path.join(outDir, file), r.buf)
+        saved.push(file)
+      } catch (e) { skipped.push(`${url} (${e.message})`) }
+    }
+    done.set(url, file)
+    return file
+  }
+}
+
+// everything a post shows, downloaded: photos, video, avatar, and one level of quoted post
+async function saveTweet(t, save, prefix, depth = 0) {
+  const src = t.retweeted_status ?? t
+  const media = mediaOf(src)
+  const photos = []
+  for (let i = 0; i < media.photos.length; i++) {
+    const file = await save(media.photos[i], `${prefix}-${i + 1}`)
+    if (file) photos.push(file)
+  }
+  const video = media.video ? await save(media.video, `${prefix}-video`) : null
+  const poster = video && media.poster ? await save(media.poster, `${prefix}-poster`) : null
+  const avatarUrl = src.user?.profile_image_url_https?.replace('_normal', '_400x400')
+  const avatar = avatarUrl ? await save(avatarUrl, `avatars/${src.user.id_str ?? src.user.screen_name}`) : null
+  const quoteSrc = src.quoted_status ?? src.quoted_tweet
+  const quoted = quoteSrc && depth === 0 ? await saveTweet(quoteSrc, save, `${prefix}-quote`, 1) : null
+  return { t: src, repostedBy: t.retweeted_status ? t.user?.screen_name ?? null : null, photos, video, poster, avatar, quoted }
+}
+
+// one post as markup. `p` comes from saveTweet; nested posts (quotes) get the smaller layout
+function postHtml(p, nested = false) {
+  const t = p.t
+  const u = t.user ?? {}
+  const grid = (files) => files.length ? `<div class="pics n${Math.min(files.length, 4)}">${files.map((f) => `<img src="${esc(f)}" alt="picture from the post" loading="lazy">`).join('')}</div>` : ''
+  const video = p.video ? `<video controls preload="metadata" playsinline${p.poster ? ` poster="${esc(p.poster)}"` : ''} src="${esc(p.video)}"></video>` : ''
+  const who = `${esc(u.name)}${u.is_blue_verified ? ' <span aria-label="verified">✓</span>' : ''}`
+  const head = nested
+    ? `<p class="who"><b>${who}</b> <span>@${esc(u.screen_name)}</span></p>`
+    : `<div class="head">${p.avatar ? `<img class="avatar" src="${esc(p.avatar)}" alt="">` : ''}<div><div class="name">${who}</div><div class="handle">@${esc(u.screen_name)}</div></div></div>`
+  const repost = p.repostedBy ? `<p class="repost">reposted by @${esc(p.repostedBy)}</p>` : ''
+  const quote = p.quoted ? `<blockquote class="quote">${postHtml(p.quoted, true)}</blockquote>` : ''
+  const link = u.screen_name && t.id_str ? `https://x.com/${u.screen_name}/status/${t.id_str}` : ''
+  const counts = [['favorite_count', 'likes'], ['reply_count', 'replies'], ['retweet_count', 'reposts']]
+    .map(([k, label]) => t[k] !== undefined ? `<span>${t[k]} ${label}</span>` : '').join('')
+  const stats = !nested && counts ? `<div class="stats">${counts}</div>` : ''
+  const stamp = `<p><time datetime="${esc(t.created_at)}">${link ? `<a href="${esc(link)}">${esc(when(t.created_at))}</a>` : esc(when(t.created_at))}</time></p>`
+  return `<${nested ? 'div' : 'article'}${nested ? ' class="inner"' : ''}>${repost}${head}<p class="text">${tweetText(t)}</p>${grid(p.photos)}${video}${quote}${nested ? '' : stamp}${stats}</${nested ? 'div' : 'article'}>`
+}
+
+const PAGE_CSS = `:root { color-scheme: light dark; --bg: #fff; --fg: #0f1419; --muted: #536471; --line: #eff3f4; --link: #1d9bf0; --card: #f7f9f9 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #000; --fg: #e7e9ea; --muted: #71767b; --line: #2f3336; --link: #1d9bf0; --card: #16181c } }
+:root[data-theme="dark"] { --bg: #000; --fg: #e7e9ea; --muted: #71767b; --line: #2f3336; --link: #1d9bf0; --card: #16181c }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 system-ui, -apple-system, sans-serif }
+main { max-width: 600px; margin: 0 auto; padding: 16px; box-sizing: border-box }
+.note { color: var(--muted); font-size: 13px; margin: 0 0 12px }
+a { color: var(--link) }
+article { border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; margin: 0 0 12px; overflow-wrap: anywhere }
+.head { display: flex; gap: 12px; align-items: center }
+.avatar { width: 40px; height: 40px; border-radius: 50%; flex: none }
+.name { font-weight: 700 } .handle, time, .stats, .repost { color: var(--muted) }
+.repost { font-size: 13px; margin: 0 0 8px }
+.text { font-size: 17px; margin: 12px 0 }
+.pics { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); margin: 12px 0 }
+.pics.n1 { grid-template-columns: 1fr }
+.pics img { display: block; width: 100%; height: 100%; object-fit: cover; aspect-ratio: 16 / 9; background: var(--card) }
+video { display: block; width: 100%; border-radius: 16px; margin: 12px 0; background: #000 }
+.quote { margin: 12px 0 0; border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; background: var(--card) }
+.quote p { margin: 4px 0 } .quote .who span { color: var(--muted) }
+.quote .pics, .quote video { margin: 8px 0 }
+.stats { display: flex; gap: 20px; font-size: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line) }
+details { margin-top: 16px; font-size: 14px; color: var(--muted) }
+summary { cursor: pointer }
+details[open] summary { color: var(--fg) }`
+
+const page = ({ title, source, at, body }) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- archived from ${esc(source)} on ${at} -->
+<title>${esc(title)}</title>
+<style>
+${PAGE_CSS}
+</style>
+</head>
+<body>
+<main>
+${body}
+</main>
+</body>
+</html>
+`
+
+async function archiveTweet(id, input, archivesDir) {
+  const at = new Date()
+  const iso = at.toISOString()
+  const t = await fetchPost(id)
+  const { name, outDir } = await newArchiveDir(archivesDir, 'x.com', at)
+  const skipped = []
+  const saved = []
+  const p = await saveTweet(t, saver(outDir, skipped, saved), 'media')
+  const html = page({
+    title: `${t.user?.name ?? 'post'} on X`, source: input, at: iso,
+    body: `<p class="note">Archived copy of <a href="${esc(input)}">this post on X</a>, saved ${esc(when(iso))}. No scripts; the media is stored here.</p>
+${postHtml(p)}
+<details><summary>post data</summary><p>The raw response from X is saved as <a href="tweet.json">tweet.json</a>.</p></details>`,
+  })
+  await writeFile(path.join(outDir, 'index.html'), html)
+  await writeFile(path.join(outDir, 'tweet.json'), JSON.stringify(t, null, 2))
+  const files = saved.length + 2
+  await writeFile(path.join(outDir, 'archive.json'), JSON.stringify({ source: input, finalUrl: input, at: iso, files, skipped }, null, 2))
+  return { name, href: `/cdn/archives/websites/${name}/`, at: iso, files, skipped: skipped.length }
+}
+
+// a profile: its latest posts on one page, each with its media; the raw timeline is kept as posts.json
+async function archiveProfile(handle, input, archivesDir) {
+  const at = new Date()
+  const iso = at.toISOString()
+  const posts = await fetchProfile(handle)
+  const { name, outDir } = await newArchiveDir(archivesDir, `x.com_${handle}`, at)
+  const skipped = []
+  const saved = []
+  const save = saver(outDir, skipped, saved)
+  const shown = []
+  for (const t of posts.slice(0, PROFILE_POSTS)) shown.push(await saveTweet(t, save, `media/${t.id_str}`))
+  const html = page({
+    title: `@${handle} on X`, source: input, at: iso,
+    body: `<p class="note">@${esc(handle)} on X, the latest ${shown.length} posts, saved ${esc(when(iso))}. No scripts; the media is stored here.</p>
+${shown.map((p) => postHtml(p)).join('\n')}
+<details><summary>post data</summary><p>The raw timeline is saved as <a href="posts.json">posts.json</a>.</p></details>`,
+  })
+  await writeFile(path.join(outDir, 'index.html'), html)
+  await writeFile(path.join(outDir, 'posts.json'), JSON.stringify(posts.slice(0, PROFILE_POSTS), null, 2))
+  const files = saved.length + 2
+  await writeFile(path.join(outDir, 'archive.json'), JSON.stringify({ source: input, finalUrl: input, at: iso, files, skipped }, null, 2))
+  return { name, href: `/cdn/archives/websites/${name}/`, at: iso, files, skipped: skipped.length }
+}
+
+export async function archiveUrl(input, archivesDir) {
+  const start = new URL(input)
+  if (!/^https?:$/.test(start.protocol)) throw new Error('only http(s) links can be archived')
+
+  const target = xTarget(start)
+  if (target?.kind === "post") return archiveTweet(target.id, input, archivesDir)
+  if (target?.kind === "profile") return archiveProfile(target.handle, input, archivesDir)
+
+  const first = await get(start.href)
+  const at = new Date()
+  const site = start.hostname.replace(/^www\./, '').replace(/[^a-z0-9.-]/gi, '-')
+  const { name, outDir } = await newArchiveDir(archivesDir, site, at)
 
   const rootUrl = new URL(first.url)
   const root = { origin: rootUrl.origin, dir: rootUrl.pathname.replace(/[^/]*$/, '') }
