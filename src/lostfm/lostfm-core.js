@@ -28,3 +28,70 @@ export function parseSubmission(body) {
   return { type, listens }
 }
 
+
+const PERIOD_DAYS = [['7d', 7], ['30d', 30], ['365d', 365], ['all', null]]
+const TOP_N = 25
+const RECENT_N = 50
+
+/**
+ * Stats for one scrobble-inbox token, aggregated in SQL so the server never loads every listen.
+ * `query(sql, binds)` runs a SELECT with positional binds and returns an array of row objects.
+ * Output has the same shape the lostfm profile page renders (see lib.js computeStats).
+ */
+export function inboxStats(query, hash, now) {
+  const rows = (sql, ...args) => query(sql, [hash, ...args])
+  const totals = rows(
+    'SELECT COUNT(*) AS total, COUNT(DISTINCT artist) AS artists, COUNT(DISTINCT artist || char(0) || track) AS tracks, MIN(listened_at) AS first FROM listens WHERE token = ?',
+  )[0]
+  const periods = {}
+  for (const [label, days] of PERIOD_DAYS) {
+    const since = days ? now - days * 86400 : 0
+    const [{ n }] = rows('SELECT COUNT(*) AS n FROM listens WHERE token = ? AND listened_at >= ?', since)
+    const artists = rows(
+      'SELECT artist AS name, COUNT(*) AS plays FROM listens WHERE token = ? AND listened_at >= ? GROUP BY artist ORDER BY plays DESC, name LIMIT ?',
+      since, TOP_N,
+    ).map((r) => ({ name: r.name, image: '', url: '', plays: r.plays }))
+    const tracks = rows(
+      'SELECT track AS name, artist, MAX(url) AS url, COUNT(*) AS plays FROM listens WHERE token = ? AND listened_at >= ? GROUP BY track, artist ORDER BY plays DESC, name LIMIT ?',
+      since, TOP_N,
+    ).map((r) => ({ name: r.name, artist: r.artist, image: '', url: r.url || '', plays: r.plays }))
+    const albums = rows(
+      "SELECT album AS name, artist, COUNT(*) AS plays FROM listens WHERE token = ? AND listened_at >= ? AND album <> '' GROUP BY album, artist ORDER BY plays DESC, name LIMIT ?",
+      since, TOP_N,
+    ).map((r) => ({ name: r.name, artist: r.artist, image: '', plays: r.plays }))
+    periods[label] = { plays: n, artists, tracks, albums }
+  }
+  const daily = {}
+  for (const r of rows(
+    "SELECT strftime('%Y-%m-%d', listened_at, 'unixepoch') AS d, COUNT(*) AS n FROM listens WHERE token = ? AND listened_at >= ? GROUP BY d",
+    now - 365 * 86400,
+  )) daily[r.d] = r.n
+  const recent = rows(
+    'SELECT track AS name, artist, album, url, listened_at AS ts FROM listens WHERE token = ? ORDER BY listened_at DESC, id DESC LIMIT ?',
+    RECENT_N,
+  ).map((r) => ({ name: r.name, artist: r.artist, album: r.album || '', url: r.url || '', ts: r.ts, image: '' }))
+  return {
+    generated_at: now, total: totals.total, artists: totals.artists, tracks: totals.tracks,
+    first: totals.first ?? null, periods, daily, recent,
+  }
+}
+
+/** Spotify recently-played items -> listen rows (start time = played_at minus duration). Pure, so it can be tested. */
+export function spotifyRecentToRows(items) {
+  const rows = []
+  let newest = 0
+  for (const it of items || []) {
+    const t = it?.track
+    const played = Date.parse(it?.played_at)
+    if (!t?.name || !Number.isFinite(played)) continue
+    newest = Math.max(newest, played)
+    rows.push({
+      listened_at: Math.floor((played - (t.duration_ms || 0)) / 1000),
+      artist: (t.artists || []).map((a) => a?.name).filter(Boolean).join(', ').slice(0, FIELD_MAX),
+      track: String(t.name).slice(0, FIELD_MAX),
+      album: String(t.album?.name || '').slice(0, FIELD_MAX),
+      url: /^https:\/\/open\.spotify\.com\/track\//.test(t.external_urls?.spotify || '') ? t.external_urls.spotify : '',
+    })
+  }
+  return { rows, newest }
+}
