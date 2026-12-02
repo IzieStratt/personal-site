@@ -13,7 +13,7 @@
 // Everything lives in one SQLite-backed Durable Object: the free plan caps KV at 1,000 writes a day,
 // which a 2-minute stats push alone would nearly use up.
 import { DurableObject } from 'cloudflare:workers'
-import { parseSubmission, inboxStats, spotifyRecentToRows } from './lostfm-core.js'
+import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor } from './lostfm-core.js'
 
 const MAX_STATS_BYTES = 2_000_000
 const MAX_SUBMIT_BYTES = 1_000_000
@@ -396,7 +396,7 @@ export class LostfmStore extends DurableObject {
     const query = (sql, binds) => this.sql.exec(sql, ...binds).toArray()
     const out = inboxStats(query, hash, now)
     const tok = this.sql.exec('SELECT now_playing, now_playing_at FROM tokens WHERE hash = ?', hash).toArray()[0]
-    out.now_playing = tok.now_playing && now - tok.now_playing_at < NOW_PLAYING_TTL ? JSON.parse(tok.now_playing) : null
+    out.now_playing = nowPlayingFor(tok, now, NOW_PLAYING_TTL)
     return out
   }
 
