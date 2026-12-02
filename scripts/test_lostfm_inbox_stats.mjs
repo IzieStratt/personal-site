@@ -100,3 +100,12 @@ test('refresh token sealing round-trips and rejects tampering', async () => {
   await assert.rejects(open(key, bytes.toString('base64')))
   await assert.rejects(seal(Buffer.alloc(8).toString('base64'), 'x'), /32 random bytes/)
 })
+
+test('now playing from a scrobbler is shaped for the profile page', async () => {
+  const { nowPlayingFor } = await import('../src/lostfm/lostfm-core.js')
+  const np = nowPlayingFor({ now_playing: JSON.stringify({ track: 'Test', artist: 'A' }), now_playing_at: 100 }, 110, 900)
+  assert.equal(np.name, 'Test')
+  assert.equal(np.artist, 'A')
+  assert.equal(nowPlayingFor({ now_playing: JSON.stringify({ track: 'Old' }), now_playing_at: 0 }, 2000, 900), null)
+  assert.equal(nowPlayingFor({ now_playing: null, now_playing_at: 0 }, 110, 900), null)
+})

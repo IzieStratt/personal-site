@@ -95,3 +95,10 @@ export function spotifyRecentToRows(items) {
   }
   return { rows, newest }
 }
+
+// the profile page reads name/artist/album/url/image; scrobblers store the listen's track field
+export function nowPlayingFor(tok, now, ttl) {
+  if (!tok?.now_playing || now - tok.now_playing_at >= ttl) return null
+  const n = JSON.parse(tok.now_playing)
+  return { name: n.name ?? n.track ?? '', artist: n.artist ?? '', album: n.album ?? '', url: n.url ?? '', image: '' }
+}
