@@ -211,11 +211,16 @@ function renderSpotify() {
   $('#own-app-cancel').hidden = !editingClientId
   if (editingClientId) $('#own-app-details').open = true
   const setupOpen = $('#own-app-details').open
-  $('#spotify-actions').innerHTML = connected
+  const server = store.get('lostfm.serverSpotify') === '1'
+  $('#spotify-actions').innerHTML = server
+    ? `<button id="sp-server-off">${icon('logout')} Disconnect</button>`
+    : `<button id="sp-server-on" class="primary">${icon('spotify')} Connect Spotify</button>` + (connected
     ? `<button id="sp-sync">${icon('refresh')} Sync now</button><button id="sp-off">${icon('logout')} Disconnect</button>`
     : !own || editingClientId
-    ? `<button id="sp-setup" class="primary" aria-expanded="${setupOpen}" aria-controls="own-app-details">${icon('spotify')} ${setupOpen ? 'Hide setup' : 'Set up Spotify'}</button>`
-    : `<button id="sp-on" class="primary">${icon('spotify')} Connect Spotify</button><button id="sp-change">Change Client ID</button>`
+    ? `<button id="sp-setup" aria-expanded="${setupOpen}" aria-controls="own-app-details">${icon('spotify')} ${setupOpen ? 'Hide setup' : 'Use my own Spotify app'}</button>`
+    : `<button id="sp-on">${icon('spotify')} Connect with my own app</button><button id="sp-change">Change Client ID</button>`)
+  $('#sp-server-on')?.addEventListener('click', connectOnServer)
+  $('#sp-server-off')?.addEventListener('click', disconnectOnServer)
   $('#sp-on')?.addEventListener('click', login)
   $('#sp-setup')?.addEventListener('click', () => {
     $('#own-app-details').open = !$('#own-app-details').open
@@ -235,6 +240,51 @@ function renderSpotify() {
   if (connected && last && !$('#spotify-status').textContent) setStatus('#spotify-status', `${connectedLabel()} · synced ${ago(last / 1000)}`, 'ok')
 }
 const connectedLabel = () => (onIzieApp() ? "Connected through izie's app" : 'Connected')
+// Spotify linked on izie's server: the server pulls plays every few minutes, so this page doesn't need to stay open
+async function connectOnServer(ev) {
+  const b = ev.currentTarget
+  b.disabled = true
+  try {
+    const token = store.get('lostfm.inboxToken')
+    const r = await fetch('../api/spotify/start', { method: 'POST', headers: token ? { authorization: `Token ${token}` } : {} })
+    const body = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(body.error || `Couldn't start the Spotify sign-in (${r.status})`)
+    location.href = body.url
+  } catch (e) {
+    b.disabled = false
+    setStatus('#spotify-status', e.message, 'err')
+  }
+}
+async function disconnectOnServer() {
+  try {
+    const token = store.get('lostfm.inboxToken')
+    if (token) {
+      const r = await fetch('../api/spotify/disconnect', { method: 'POST', headers: { authorization: `Token ${token}` } })
+      if (!r.ok) throw new Error(String(r.status))
+    }
+    store.set('lostfm.serverSpotify', null)
+    setStatus('#spotify-status', 'Disconnected. Your history is still here.')
+    renderSources()
+  } catch {
+    setStatus('#spotify-status', "Couldn't reach lostfm to disconnect. Nothing was changed; try again.", 'err')
+  }
+}
+// the server sends the browser back here with the result in the fragment (#account=… or #linked=1 or #error=…)
+function takeServerFragment() {
+  if (!location.hash) return
+  const p = new URLSearchParams(location.hash.slice(1))
+  history.replaceState(null, '', location.pathname)
+  if (p.get('error')) return setStatus('#spotify-status', p.get('error'), 'err')
+  if (p.get('account')) {
+    store.set('lostfm.inboxToken', p.get('account'))
+    store.set('lostfm.inboxAfter', '0')
+  }
+  if (p.get('account') || p.get('linked')) {
+    store.set('lostfm.serverSpotify', '1')
+    setStatus('#spotify-status', "Connected. izie's server keeps your listening going, even with this page closed.", 'ok')
+  }
+}
+
 function renderToken() {
   const token = store.get('lostfm.inboxToken')
   $('#token-box').hidden = !token
@@ -280,16 +330,34 @@ async function deleteToken() {
 let tokenMessageUntil = 0
 function tokenMessage(text, kind) { tokenMessageUntil = Date.now() + 20_000; setStatus('#token-status', text, kind) }
 
+// with a scrobble token, the profile comes from izie's server, which keeps collecting with this page closed
+async function serverStats() {
+  const token = store.get('lostfm.inboxToken')
+  if (!token) return null
+  try {
+    const r = await fetch('../api/me/stats', { headers: { authorization: `Token ${token}` }, cache: 'no-store' })
+    return r.ok ? await r.json() : null
+  } catch { return null }
+}
+
 let drawnKey = ''
 async function draw(force = false) {
   const listens = await allListens()
   $('#data-summary').textContent = listens.length ? `${fmt(listens.length)} plays stored in this browser.` : 'Nothing stored yet.'
   const newest = listens.reduce((m, l) => Math.max(m, l.ts), 0)
-  const key = [listens.length, newest, nowPlaying?.name, nowPlaying?.artist, period, artistImages.size, Math.floor(Date.now() / 300_000)].join('|')
+  const server = await serverStats()
+  const key = [listens.length, newest, server?.total, server?.generated_at, nowPlaying?.name, nowPlaying?.artist, period, artistImages.size, Math.floor(Date.now() / 300_000)].join('|')
   if (!force && key === drawnKey) return
   drawnKey = key
-  const stats = computeStats(listens, undefined, { artistImages })
-  stats.now_playing = nowPlaying
+  let stats
+  if (server) {
+    stats = server
+    for (const p of Object.values(stats.periods)) for (const a of p.artists) a.image = artistImages.get(a.name) || ''
+    stats.now_playing = stats.now_playing || nowPlaying
+  } else {
+    stats = computeStats(listens, undefined, { artistImages })
+    stats.now_playing = nowPlaying
+  }
   renderProfile($('#profile'), stats, {
     name: 'you', avatar: 'you', period, emptyText: 'Connect a source or import a file and your stats show up here.',
     onPeriod: (p) => {
@@ -305,7 +373,8 @@ async function sync(manual = false) {
   if (syncing) return
   syncing = true
   let np = null
-  if (store.get('lostfm.refresh')) {
+  // a Spotify login kept on the server syncs there, so the browser doesn't sync it too (that would count plays twice)
+  if (store.get('lostfm.refresh') && store.get('lostfm.serverSpotify') !== '1') {
     try {
       if (manual) setStatus('#spotify-status', 'Syncing…')
       np = await syncSpotify()
@@ -407,6 +476,7 @@ document.querySelectorAll('.tip').forEach((t) => {
 if (store.get('lostfm.refresh') && !ownClientId() && !store.get('lostfm.legacyApp')) store.set('lostfm.legacyApp', '1')
 
 ;(async () => {
+  takeServerFragment()
   renderSources()
   try { await finishLogin() } catch (e) { setStatus('#spotify-status', e.message, 'err') }
   renderSources()

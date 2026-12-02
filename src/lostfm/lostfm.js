@@ -4,6 +4,7 @@
 //   POST /lostfm/api/stats            music-stalker pushes it (Bearer LOSTFM_TOKEN)
 //   POST /lostfm/api/token            make a scrobble token (shown once; we only keep its hash)
 //   GET  /lostfm/api/inbox?after=N    pull listens sent with your token (Authorization: Token …)
+//   GET  /lostfm/api/me/stats         your profile stats, aggregated on the server (Authorization: Token …)
 //   GET  /lostfm/api/artist-image?name=X   artist photo via Spotify search, cached (so Apple Music and import-only users get pictures)
 //   GET  /lostfm/api/info?type=artist|track&artist=X[&name=Y]   Spotify / Apple Music listen links and artwork, cached
 //   GET  /lostfm/1/validate-token     ListenBrainz-compatible, so scrobbler apps that accept a custom
@@ -12,7 +13,7 @@
 // Everything lives in one SQLite-backed Durable Object: the free plan caps KV at 1,000 writes a day,
 // which a 2-minute stats push alone would nearly use up.
 import { DurableObject } from 'cloudflare:workers'
-import { parseSubmission } from './lostfm-core.js'
+import { parseSubmission, inboxStats, spotifyRecentToRows } from './lostfm-core.js'
 
 const MAX_STATS_BYTES = 2_000_000
 const MAX_SUBMIT_BYTES = 1_000_000
@@ -23,6 +24,11 @@ const ARTIST_LOOKUPS_PER_HOUR = 600 // across everyone; cached answers don't cou
 const ARTIST_RETRY = 7 * 86400
 const ARTIST_FAIL_RETRY = 3600 // a failed lookup is retried after an hour, not on every visit
 const SPOTIFY_IMAGE = /^https:\/\/i\.scdn\.co\/image\/[a-f0-9]+$/
+const SPOTIFY_SCOPES = 'user-read-currently-playing user-read-recently-played'
+const STATE_TTL = 600 // a Spotify sign-in must come back within ten minutes
+const SIGNINS_PER_HOUR = 60 // across everyone, like TOKENS_PER_HOUR
+const SYNC_EVERY = 240 // seconds between pulls for one account
+const SYNC_BATCH = 10 // accounts per cron run; each pull costs a few subrequests, and the free plan caps them at 50 a run
 
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), {
@@ -96,6 +102,8 @@ export async function handleLostfm(request, env, url) {
 
   const token = readToken(request, url)
 
+  if (path.startsWith('/api/spotify/')) return handleSpotify(request, env, url, stub, token)
+
   if (path === '/1/validate-token') {
     if (!token) return json({ code: 200, message: 'Token invalid.', valid: false })
     const valid = await stub.tokenExists(await sha256(token))
@@ -128,6 +136,14 @@ export async function handleLostfm(request, env, url) {
     return json(res)
   }
 
+  if (path === '/api/me/stats') {
+    if (request.method !== 'GET') return methodNotAllowed('GET')
+    if (!token) return json({ error: 'missing token' }, 401)
+    const res = await stub.myStats(await sha256(token), Math.floor(Date.now() / 1000))
+    if (!res) return json({ error: 'invalid token' }, 401)
+    return json(res)
+  }
+
   if (path === '/api/token/delete') {
     if (request.method !== 'POST') return methodNotAllowed('POST')
     if (!token) return json({ error: 'missing token' }, 401)
@@ -136,6 +152,106 @@ export async function handleLostfm(request, env, url) {
   }
 
   return json({ error: 'not found' }, 404)
+}
+
+// Spotify linked on the server: the account keeps syncing without anyone's browser open.
+// Refresh tokens are encrypted with LOSTFM_KEY (32 random bytes, base64) before they reach storage.
+async function handleSpotify(request, env, url, stub, token) {
+  const path = url.pathname.replace(/^\/lostfm/, '')
+  const now = Math.floor(Date.now() / 1000)
+  const back = (frag) => Response.redirect(`${url.origin}/lostfm/connect/#${frag}`, 302)
+
+  if (path === '/api/spotify/status') {
+    if (request.method !== 'GET') return methodNotAllowed('GET')
+    if (!token) return json({ error: 'missing token' }, 401)
+    const s = await stub.spotifyStatus(await sha256(token))
+    return s ? json(s) : json({ error: 'invalid token' }, 401)
+  }
+
+  if (path === '/api/spotify/start') {
+    if (request.method !== 'POST') return methodNotAllowed('POST')
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403)
+    if (!env.SPOTIFY_CLIENT_ID || !env.SPOTIFY_CLIENT_SECRET || !env.LOSTFM_KEY) {
+      return json({ error: 'Spotify linking is not set up on this server yet' }, 503)
+    }
+    // with a token, the sign-in links that account; without one, the callback makes a new account
+    let account = ''
+    if (token) {
+      account = await sha256(token)
+      if (!(await stub.tokenExists(account))) return json({ error: 'invalid token' }, 401)
+    }
+    const state = b64url(crypto.getRandomValues(new Uint8Array(24)))
+    if (!(await stub.saveSpotifyState(await sha256(state), account, now))) {
+      return json({ error: 'too many Spotify sign-ins right now, try again in an hour' }, 429)
+    }
+    const auth = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
+      client_id: env.SPOTIFY_CLIENT_ID, response_type: 'code', scope: SPOTIFY_SCOPES, state,
+      redirect_uri: `${url.origin}/lostfm/api/spotify/callback`,
+    })
+    return json({ url: auth })
+  }
+
+  if (path === '/api/spotify/callback') {
+    if (request.method !== 'GET') return methodNotAllowed('GET')
+    if (url.searchParams.get('error')) return back(`error=${encodeURIComponent(url.searchParams.get('error') === 'access_denied' ? 'You cancelled the Spotify sign-in.' : 'Spotify sign-in failed.')}`)
+    const code = url.searchParams.get('code') || ''
+    const pending = await stub.takeSpotifyState(await sha256(url.searchParams.get('state') || ''), now)
+    if (!pending || !code) return back(`error=${encodeURIComponent('That Spotify sign-in expired. Try connecting again.')}`)
+    const grant = await spotifyTokens(env, { grant_type: 'authorization_code', code, redirect_uri: `${url.origin}/lostfm/api/spotify/callback` })
+    if (!grant.ok || !grant.body.refresh_token) return back(`error=${encodeURIComponent('Spotify didn\'t give us a login. Try again.')}`)
+    const sealed = await seal(env.LOSTFM_KEY, grant.body.refresh_token)
+    const fresh = pending.account ? null : `lfm_${b64url(crypto.getRandomValues(new Uint8Array(24)))}`
+    const linked = await stub.linkSpotify(pending.account || await sha256(fresh), !pending.account, sealed, now)
+    if (!linked) return back(`error=${encodeURIComponent('Too many new accounts right now, try again in an hour.')}`)
+    return back(fresh ? `account=${fresh}` : 'linked=1')
+  }
+
+  if (path === '/api/spotify/disconnect') {
+    if (request.method !== 'POST') return methodNotAllowed('POST')
+    if (!token) return json({ error: 'missing token' }, 401)
+    await stub.unlinkSpotify(await sha256(token))
+    return json({ status: 'ok' })
+  }
+
+  return json({ error: 'not found' }, 404)
+}
+
+// Called by the every-five-minutes cron (worker.js scheduled).
+export async function syncLostfmSpotify(env) {
+  const stub = env.LOSTFM_STORE.get(env.LOSTFM_STORE.idFromName('main'))
+  return stub.syncSpotifyDue(Math.floor(Date.now() / 1000))
+}
+
+async function spotifyTokens(env, params) {
+  const r = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers: {
+      authorization: `Basic ${btoa(`${env.SPOTIFY_CLIENT_ID}:${env.SPOTIFY_CLIENT_SECRET}`)}`,
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams(params),
+    signal: AbortSignal.timeout(8000),
+  })
+  return { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }
+}
+
+async function aesKey(secret) {
+  const raw = Uint8Array.from(atob(secret), (c) => c.charCodeAt(0))
+  if (raw.length !== 32) throw new Error('LOSTFM_KEY must be 32 random bytes, base64 encoded')
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt'])
+}
+async function seal(secret, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(secret), new TextEncoder().encode(text)))
+  const out = new Uint8Array(iv.length + ct.length)
+  out.set(iv)
+  out.set(ct, iv.length)
+  return btoa(String.fromCharCode(...out))
+}
+async function open(secret, sealed) {
+  const all = Uint8Array.from(atob(sealed), (c) => c.charCodeAt(0))
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, await aesKey(secret), all.slice(12))
+  return new TextDecoder().decode(pt)
 }
 
 export class LostfmStore extends DurableObject {
@@ -152,6 +268,9 @@ export class LostfmStore extends DurableObject {
       CREATE TABLE IF NOT EXISTS artists (name TEXT PRIMARY KEY, image TEXT, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS lookups (at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS spotify_states (hash TEXT PRIMARY KEY, account TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS spotify_sources (token TEXT PRIMARY KEY, refresh TEXT NOT NULL, access TEXT, access_exp INTEGER NOT NULL DEFAULT 0,
+        cursor INTEGER NOT NULL DEFAULT 0, last_sync INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', error TEXT);
     `)
   }
 
@@ -270,6 +389,112 @@ export class LostfmStore extends DurableObject {
   deleteToken(hash) {
     this.sql.exec('DELETE FROM listens WHERE token = ?', hash)
     this.sql.exec('DELETE FROM tokens WHERE hash = ?', hash)
+  }
+
+  myStats(hash, now) {
+    if (!this.tokenRow(hash)) return null
+    const query = (sql, binds) => this.sql.exec(sql, ...binds).toArray()
+    const out = inboxStats(query, hash, now)
+    const tok = this.sql.exec('SELECT now_playing, now_playing_at FROM tokens WHERE hash = ?', hash).toArray()[0]
+    out.now_playing = tok.now_playing && now - tok.now_playing_at < NOW_PLAYING_TTL ? JSON.parse(tok.now_playing) : null
+    return out
+  }
+
+  tokenRow(hash) {
+    return this.sql.exec('SELECT 1 FROM tokens WHERE hash = ?', hash).toArray()[0] || null
+  }
+
+  saveSpotifyState(hash, account, now) {
+    this.sql.exec('DELETE FROM spotify_states WHERE created < ?', now - STATE_TTL)
+    const recent = this.sql.exec('SELECT COUNT(*) c FROM spotify_states WHERE created > ?', now - 3600).one().c
+    if (recent >= SIGNINS_PER_HOUR) return false
+    this.sql.exec('INSERT INTO spotify_states (hash, account, created) VALUES (?, ?, ?)', hash, account, now)
+    return true
+  }
+
+  takeSpotifyState(hash, now) {
+    const row = this.sql.exec('SELECT account, created FROM spotify_states WHERE hash = ?', hash).toArray()[0]
+    this.sql.exec('DELETE FROM spotify_states WHERE hash = ?', hash)
+    return row && now - row.created <= STATE_TTL ? { account: row.account } : null
+  }
+
+  // creates the account when `create` is set (same hourly budget as tokens), then stores the sealed refresh token
+  linkSpotify(hash, create, refresh, now) {
+    if (create) {
+      const recent = this.sql.exec('SELECT COUNT(*) c FROM tokens WHERE created > ?', now - 3600).one().c
+      if (recent >= TOKENS_PER_HOUR) return false
+      this.sql.exec('INSERT INTO tokens (hash, created) VALUES (?, ?)', hash, now)
+    } else if (!this.tokenRow(hash)) return false
+    this.sql.exec(
+      "INSERT INTO spotify_sources (token, refresh, status) VALUES (?, ?, 'ok') ON CONFLICT(token) DO UPDATE SET refresh = excluded.refresh, status = 'ok', error = NULL",
+      hash, refresh,
+    )
+    return true
+  }
+
+  unlinkSpotify(hash) {
+    this.sql.exec('DELETE FROM spotify_sources WHERE token = ?', hash)
+  }
+
+  spotifyStatus(hash) {
+    if (!this.tokenRow(hash)) return null
+    const s = this.sql.exec('SELECT status, last_sync, error FROM spotify_sources WHERE token = ?', hash).toArray()[0]
+    return { connected: !!s && s.status === 'ok', status: s?.status ?? null, last_sync: s?.last_sync || null, error: s?.error ?? null }
+  }
+
+  async syncSpotifyDue(now) {
+    const due = this.sql.exec("SELECT token FROM spotify_sources WHERE status = 'ok' AND last_sync <= ? ORDER BY last_sync LIMIT ?", now - SYNC_EVERY, SYNC_BATCH).toArray()
+    for (const { token } of due) {
+      try {
+        await this.syncSpotifySource(token, now)
+      } catch (e) {
+        this.sql.exec('UPDATE spotify_sources SET last_sync = ?, error = ? WHERE token = ?', now, String(e?.message || e).slice(0, 200), token)
+      }
+    }
+    return due.length
+  }
+
+  async syncSpotifySource(token, now) {
+    const src = this.sql.exec('SELECT refresh, access, access_exp, cursor FROM spotify_sources WHERE token = ?', token).toArray()[0]
+    if (!src) return
+    let access = src.access
+    if (!access || src.access_exp <= now + 30) {
+      const grant = await spotifyTokens(this.env, { grant_type: 'refresh_token', refresh_token: await open(this.env.LOSTFM_KEY, src.refresh) })
+      if (!grant.ok) {
+        if (grant.body.error === 'invalid_grant') {
+          this.sql.exec("UPDATE spotify_sources SET status = 'revoked', error = ?, last_sync = ? WHERE token = ?", 'Spotify access was removed. Connect again.', now, token)
+          return
+        }
+        throw new Error(`spotify token ${grant.status}`)
+      }
+      access = grant.body.access_token
+      const refresh = grant.body.refresh_token ? await seal(this.env.LOSTFM_KEY, grant.body.refresh_token) : src.refresh
+      this.sql.exec('UPDATE spotify_sources SET access = ?, access_exp = ?, refresh = ? WHERE token = ?', access, now + (grant.body.expires_in || 3600), refresh, token)
+    }
+    const api = async (path) => {
+      const r = await fetch(`https://api.spotify.com/v1${path}`, { headers: { authorization: `Bearer ${access}` }, signal: AbortSignal.timeout(8000) })
+      if (r.status === 204) return null
+      if (!r.ok) throw new Error(`spotify ${r.status}`)
+      return r.json()
+    }
+    const recent = await api(`/me/player/recently-played?limit=50${src.cursor ? `&after=${src.cursor}` : ''}`)
+    const { rows, newest } = spotifyRecentToRows(recent?.items)
+    let added = 0
+    for (const l of rows) {
+      added += this.sql.exec(
+        'INSERT OR IGNORE INTO listens (token, listened_at, artist, track, album, url, player) VALUES (?,?,?,?,?,?,?)',
+        token, l.listened_at, l.artist, l.track, l.album, l.url, 'spotify',
+      ).rowsWritten
+    }
+    if (added) this.sql.exec('UPDATE tokens SET count = count + ? WHERE hash = ?', added, token)
+    const cur = await api('/me/player/currently-playing')
+    const it = cur?.is_playing && cur.currently_playing_type === 'track' ? cur.item : null
+    const np = it ? JSON.stringify({
+      name: it.name, artist: (it.artists || []).map((a) => a.name).join(', '), album: it.album?.name || '',
+      url: /^https:\/\/open\.spotify\.com\/track\//.test(it.external_urls?.spotify || '') ? it.external_urls.spotify : '', image: '',
+    }) : null
+    this.sql.exec('UPDATE tokens SET now_playing = ?, now_playing_at = ? WHERE hash = ?', np, now, token)
+    this.sql.exec('UPDATE spotify_sources SET cursor = ?, last_sync = ?, error = NULL WHERE token = ?', Math.max(src.cursor, newest), now, token)
   }
 
   submit(hash, { type, listens }, now) {

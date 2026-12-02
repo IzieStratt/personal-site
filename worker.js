@@ -3,7 +3,7 @@ import { handleSuggestions } from './src/shatori/suggestions.js'
 export { ShatoriLobby } from './src/shatori/shatori-lobby.js'
 import { handleHmoji } from './src/hmojis/hmojis.js'
 import { handleQuicklinks } from './src/quicklinks/quicklinks.js'
-import { handleLostfm } from './src/lostfm/lostfm.js'
+import { handleLostfm, syncLostfmSpotify } from './src/lostfm/lostfm.js'
 export { LostfmStore } from './src/lostfm/lostfm.js'
 import { handleBlogAdmin, BLOG_ADMIN_PATHS } from './src/blog/blog-admin.js'
 import { handleAccount } from './src/account/account.js'
@@ -175,6 +175,7 @@ const worker = {
   // every 5 minutes (wrangler.jsonc triggers.crons): run the status checks
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runChecks(env, (req) => worker.fetch(req, env, ctx)))
+    ctx.waitUntil(syncLostfmSpotify(env)) // lostfm: pull Spotify plays for accounts linked on the server
   },
 }
 export default worker
