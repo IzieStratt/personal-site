@@ -150,8 +150,21 @@ function tweetText(t) {
   let text = t.full_text ?? t.text ?? ''
   for (const m of t.entities?.media ?? []) text = text.replace(m.url, '')   // the picture is shown below, not as a link
   let html = esc(text)
-  for (const u of t.entities?.urls ?? []) html = html.replace(esc(u.url), `<a href="${esc(u.expanded_url)}">${esc(u.display_url ?? u.expanded_url)}</a>`)
+  // only web links become anchors; anything else (javascript:, data:) is left as plain text
+  for (const u of t.entities?.urls ?? []) {
+    if (!u.url || !/^https?:\/\//i.test(u.expanded_url ?? '')) continue
+    html = html.replace(esc(u.url), () => `<a href="${esc(u.expanded_url)}">${esc(u.display_url ?? u.expanded_url)}</a>`)
+  }
   return html.trim().replace(/\n/g, '<br>')
+}
+
+// X's media and avatars only come from X's own CDN, over https
+const X_MEDIA_HOSTS = new Set(['pbs.twimg.com', 'video.twimg.com', 'abs.twimg.com'])
+function xMediaOk(url) {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && X_MEDIA_HOSTS.has(u.hostname)
+  } catch { return false }
 }
 
 // downloads each url once (avatars repeat across posts); `rel` is the path without extension
@@ -161,7 +174,8 @@ function saver(outDir, skipped, saved) {
   return async (url, rel) => {
     if (done.has(url)) return done.get(url)
     let file = null
-    if (total >= LIMIT.total) skipped.push(`${url} (archive is full)`)
+    if (!xMediaOk(url)) skipped.push(`${url} (not an X media host)`)
+    else if (total >= LIMIT.total) skipped.push(`${url} (archive is full)`)
     else {
       try {
         const r = await get(url)
@@ -190,7 +204,9 @@ async function saveTweet(t, save, prefix, depth = 0) {
   const video = media.video ? await save(media.video, `${prefix}-video`) : null
   const poster = video && media.poster ? await save(media.poster, `${prefix}-poster`) : null
   const avatarUrl = src.user?.profile_image_url_https?.replace('_normal', '_400x400')
-  const avatar = avatarUrl ? await save(avatarUrl, `avatars/${src.user.id_str ?? src.user.screen_name}`) : null
+  // names in the archive come from validated ids only, so X data can never pick a path
+  const userKey = /^\d+$/.test(src.user?.id_str ?? '') ? src.user.id_str : null
+  const avatar = avatarUrl && userKey ? await save(avatarUrl, `avatars/${userKey}`) : null
   const quoteSrc = src.quoted_status ?? src.quoted_tweet
   const quoted = quoteSrc && depth === 0 ? await saveTweet(quoteSrc, save, `${prefix}-quote`, 1) : null
   return { t: src, repostedBy: t.retweeted_status ? t.user?.screen_name ?? null : null, photos, video, poster, avatar, quoted }
@@ -291,7 +307,9 @@ async function archiveProfile(handle, input, archivesDir) {
   const saved = []
   const save = saver(outDir, skipped, saved)
   const shown = []
-  for (const t of posts.slice(0, PROFILE_POSTS)) shown.push(await saveTweet(t, save, `media/${t.id_str}`))
+  for (const t of posts.slice(0, PROFILE_POSTS)) {
+    if (/^\d+$/.test(t.id_str ?? '')) shown.push(await saveTweet(t, save, `media/${t.id_str}`))
+  }
   const html = page({
     title: `@${handle} on X`, source: input, at: iso,
     body: `<p class="note">@${esc(handle)} on X, the latest ${shown.length} posts, saved ${esc(when(iso))}. No scripts; the media is stored here.</p>
