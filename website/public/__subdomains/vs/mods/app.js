@@ -7,6 +7,7 @@ const baseName = document.querySelector('#base-name')
 const messageInput = document.querySelector('#message')
 const textSize = document.querySelector('#text-size')
 const bandInput = document.querySelector('#band')
+const crunchInput = document.querySelector('#crunch')
 const textColor = document.querySelector('#text-color')
 const status = document.querySelector('#status')
 const resultWrap = document.querySelector('#result')
@@ -23,8 +24,18 @@ let baseH = 0
 let bandH = 0
 let outH = 0
 let bandData = null
+let renders = []
+let renderToken = 0
 let playToken = 0
 let resultUrl = null
+// Same JPEG crunch passes as googer's degradeStrip: scale down, scale back up, JPEG-encode at these qualities.
+const CRUNCH_PASSES = [
+  [0.5774754362215221, 'bicubic', 38],
+  [0.770790996720557, 'nearest', 47],
+  [0.6254749892784898, 'bilinear', 30],
+  [0.7243612051336009, 'bilinear', 55],
+  [0.7415414014314081, 'nearest', 60],
+]
 
 function setStatus(text) {
   status.textContent = text
@@ -97,8 +108,54 @@ function composeFrame(frame) {
   return out
 }
 
+// Runs `passes` rounds of scale-down, scale-up and JPEG encode, so the output looks like a re-shared meme.
+async function crunch(rgba, passes) {
+  const cur = document.createElement('canvas')
+  cur.width = baseW
+  cur.height = outH
+  const curCtx = cur.getContext('2d')
+  curCtx.putImageData(new ImageData(rgba, baseW, outH), 0, 0)
+  for (const [scale, interpolation, quality] of CRUNCH_PASSES.slice(0, passes)) {
+    const small = document.createElement('canvas')
+    small.width = Math.max(1, Math.floor(baseW * scale))
+    small.height = Math.max(1, Math.floor(outH * scale))
+    const smallCtx = small.getContext('2d')
+    smallCtx.imageSmoothingEnabled = interpolation !== 'nearest'
+    smallCtx.imageSmoothingQuality = interpolation === 'bicubic' ? 'high' : 'low'
+    smallCtx.drawImage(cur, 0, 0, small.width, small.height)
+    const restored = document.createElement('canvas')
+    restored.width = baseW
+    restored.height = outH
+    const restoredCtx = restored.getContext('2d')
+    restoredCtx.imageSmoothingEnabled = true
+    restoredCtx.imageSmoothingQuality = 'high'
+    restoredCtx.drawImage(small, 0, 0, baseW, outH)
+    // toDataURL encodes synchronously (same as googer); toBlob stalls in some headless builds.
+    const jpeg = new Image()
+    jpeg.src = restored.toDataURL('image/jpeg', quality / 100)
+    await jpeg.decode()
+    curCtx.clearRect(0, 0, baseW, outH)
+    curCtx.drawImage(jpeg, 0, 0)
+  }
+  return curCtx.getImageData(0, 0, baseW, outH).data
+}
+
+// Builds every output frame (band + base, crunched). Cancelled if settings change mid-way.
+async function rebuildRenders() {
+  const token = ++renderToken
+  const passes = Number(crunchInput.value)
+  const built = []
+  for (const frame of frames) {
+    const composed = composeFrame(frame)
+    built.push(passes > 0 ? await crunch(composed, passes) : composed)
+    if (token !== renderToken) return
+  }
+  renders = built
+  startPreview()
+}
+
 function showFrame(index) {
-  ctx.putImageData(new ImageData(composeFrame(frames[index]), baseW, outH), 0, 0)
+  ctx.putImageData(new ImageData(renders[index], baseW, outH), 0, 0)
 }
 
 async function layout() {
@@ -114,19 +171,19 @@ async function layout() {
   bandData = band.getContext('2d').getImageData(0, 0, baseW, bandH).data
   canvas.width = baseW
   canvas.height = outH
-  startPreview()
+  await rebuildRenders()
 }
 
 function startPreview() {
   const token = ++playToken
-  if (!frames.length) return
+  if (!renders.length) return
   let i = 0
   const step = () => {
     if (token !== playToken) return
     showFrame(i)
     const delay = frames[i].delay
-    i = (i + 1) % frames.length
-    if (frames.length > 1) setTimeout(step, delay)
+    i = (i + 1) % renders.length
+    if (renders.length > 1) setTimeout(step, delay)
   }
   step()
 }
@@ -208,6 +265,10 @@ bandInput.addEventListener('input', () => {
   bandInput.nextElementSibling.value = `${bandInput.value}%`
   layout()
 })
+crunchInput.addEventListener('input', () => {
+  crunchInput.nextElementSibling.value = `${crunchInput.value} passes`
+  layout()
+})
 
 document.querySelector('#reset').addEventListener('click', () => {
   baseInput.value = ''
@@ -216,6 +277,8 @@ document.querySelector('#reset').addEventListener('click', () => {
   textSize.nextElementSibling.value = '40%'
   bandInput.value = 55
   bandInput.nextElementSibling.value = '55%'
+  crunchInput.value = 2
+  crunchInput.nextElementSibling.value = '2 passes'
   textColor.value = '#000000'
   resultWrap.hidden = true
   setStatus('Resetting...')
@@ -223,7 +286,7 @@ document.querySelector('#reset').addEventListener('click', () => {
 })
 
 document.querySelector('#png').addEventListener('click', () => {
-  if (!frames.length) {
+  if (!renders.length) {
     setStatus('Nothing to export yet.')
     return
   }
@@ -235,16 +298,16 @@ document.querySelector('#png').addEventListener('click', () => {
 })
 
 document.querySelector('#download').addEventListener('click', async () => {
-  if (!frames.length) {
+  if (!renders.length) {
     setStatus('Nothing to export yet.')
     return
   }
   setStatus('Encoding GIF... this can take a few seconds for long clips.')
   await new Promise(resolve => setTimeout(resolve, 20))
   try {
-    const encoded = frames.map(frame => ({
-      indices: quantize(composeFrame(frame), baseW, outH),
-      delay: frame.delay,
+    const encoded = renders.map((rgba, i) => ({
+      indices: quantize(rgba, baseW, outH),
+      delay: frames[i].delay,
     }))
     const bytes = encodeGif(baseW, outH, encoded)
     const blob = new Blob([bytes], { type: 'image/gif' })
