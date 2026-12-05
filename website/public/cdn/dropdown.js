@@ -15,6 +15,7 @@
     .fdd [role="option"] { padding: 0.35rem 0.6rem; border-radius: 0.4rem; cursor: pointer; font-size: 0.95rem; overflow-wrap: anywhere; }
     .fdd [role="option"].active { background: var(--card); }
     .fdd [role="option"][aria-selected="true"]::before { content: "• "; }
+    .fdd .fdd-group { padding: 0.5rem 0.6rem 0.1rem; font-size: 0.8rem; color: var(--muted, gray); cursor: default; }
     select[data-fancy].fdd-native { display: none; }`
   let n = 0
 
@@ -52,14 +53,34 @@
       options.forEach((o, k) => o.setAttribute('aria-selected', String(k === i)))
     }
     const build = () => {
-      options = [...select.options].map((opt, k) => {
-        const li = document.createElement('li')
-        li.setAttribute('role', 'option')
-        li.id = `${id}-o${k}`
-        li.textContent = opt.textContent
-        return li
-      })
-      list.replaceChildren(...options)
+      const rows = []
+      options = []
+      let k = 0
+      for (const child of select.children) {
+        if (child.tagName === 'OPTGROUP') {
+          const head = document.createElement('li')
+          head.className = 'fdd-group'
+          head.setAttribute('aria-hidden', 'true')
+          head.textContent = child.label
+          rows.push(head)
+          for (const opt of child.children) {
+            const li = document.createElement('li')
+            li.setAttribute('role', 'option')
+            li.id = `${id}-o${k++}`
+            li.textContent = opt.textContent
+            rows.push(li)
+            options.push(li)
+          }
+        } else if (child.tagName === 'OPTION') {
+          const li = document.createElement('li')
+          li.setAttribute('role', 'option')
+          li.id = `${id}-o${k++}`
+          li.textContent = child.textContent
+          rows.push(li)
+          options.push(li)
+        }
+      }
+      list.replaceChildren(...rows)
       sync()
     }
     const highlight = (i) => {
