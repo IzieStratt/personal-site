@@ -14,9 +14,12 @@
     <script src="status.js" defer></script>
   </head>
   <body>
-    <main class="comments">
+    <main>
       <h1>izie status</h1>
-      <p id="banner" class="banner" role="status">checking…</p>
+      <div class="pills">
+        <p id="banner" class="banner" role="status">checking…</p>
+        <p id="overall" class="pill" hidden></p>
+      </div>
       <p id="updated" class="hint"></p>
 
       <div id="groups"></div>
