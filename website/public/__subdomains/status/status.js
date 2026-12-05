@@ -8,7 +8,6 @@ const el = (tag, cls, text) => {
 }
 const DAY = 86400000
 const STRIP_DAYS = 30
-const MIN_WEEKS = 12
 const STALE_MS = 15 * 60000 // the cron runs every 5 minutes; older than this means the checker itself stopped
 
 let data = null
@@ -18,7 +17,13 @@ let firstDraw = true
 let newestCheck = 0 // when the cron last wrote results
 let failedRefresh = false
 
-const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10)
+// local calendar day, not UTC: the day flips at local midnight
+const isoDay = (ms) => {
+  const d = new Date(ms)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).getTime() }
 const items = () => (data ? data.groups.flatMap((g) => g.items) : [])
 const ids = () => items().map((i) => i.id) // only services that exist now (history may hold removed ones)
 
@@ -60,7 +65,7 @@ function dayCell(idList, t) {
   for (const i of idList) { const v = data.history[i]?.[d]; if (v) { ok += v[0]; tot += v[1] } }
   const pct = tot ? (ok / tot) * 100 : null
   const cell = el('i', `cell l${level(pct)}`)
-  const label = new Date(t).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })
+  const label = new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
   cell.dataset.label = pct == null ? `${label}: no data` : `${label}: ${fmtPct(pct)} up (${ok}/${tot} checks)`
   cell.title = cell.dataset.label
   return cell
@@ -85,6 +90,14 @@ function render() {
 
   newestCheck = Math.max(0, ...all.map((i) => i.checkedAt || 0))
 
+  const overallUp = uptime(ids(), data.days)
+  const op = $('overall')
+  op.hidden = overallUp.days === 0
+  if (overallUp.days) {
+    op.textContent = `${fmtPct(overallUp.pct)} up · ${overallUp.days} day${overallUp.days > 1 ? 's' : ''}`
+    op.className = `pill ${overall}`
+  }
+
   const root = $('groups')
   root.replaceChildren()
   for (const g of data.groups) {
@@ -98,7 +111,7 @@ function render() {
       li.append(el('span', `dot ${i.state}`), el('span', 'name', i.name))
       const strip = el('span', 'strip')
       strip.setAttribute('aria-hidden', 'true')
-      const today = Date.parse(isoDay(Date.now()))
+      const today = parseDay(isoDay(Date.now()))
       for (let n = STRIP_DAYS - 1; n >= 0; n--) strip.append(dayCell([i.id], today - n * DAY))
       li.append(strip)
       const u = uptime([i.id], 90)
@@ -154,13 +167,16 @@ function drawGraph() {
   graph.replaceChildren()
   months.replaceChildren()
   const idList = selected ? [selected] : ids()
-  const today = Date.parse(isoDay(Date.now()))
-  // start at the Sunday on or before the first day with any data, but always show at least MIN_WEEKS weeks
+  const today = parseDay(isoDay(Date.now()))
+  // start at the Sunday on or before the first day with any data: no artificial minimum window
   const days = Object.values(data.history).flatMap((h) => Object.keys(h)).sort()
-  const firstData = days.length ? Date.parse(days[0]) : today
-  const minStart = today - (MIN_WEEKS * 7 - 1) * DAY
-  const start0 = Math.max(Math.min(firstData, minStart), today - (data.days - 1) * DAY)
-  const startOffset = new Date(start0).getUTCDay()
+  const firstData = days.length ? parseDay(days[0]) : today
+  const start0 = Math.max(firstData, today - (data.days - 1) * DAY)
+  const spanDays = Math.round((today - start0) / DAY) + 1
+  const title = $('graph-title')
+  title.textContent = spanDays >= 365 ? 'uptime, past year' : `uptime, past ${spanDays} day${spanDays > 1 ? 's' : ''}`
+  $('graph').setAttribute('aria-label', `Uptime for each day of the past ${spanDays} days`)
+  const startOffset = new Date(start0).getDay()
   const first = start0 - startOffset * DAY
   const count = Math.round((today - first) / DAY) + 1
   let lastMonth = -1
@@ -170,11 +186,11 @@ function drawGraph() {
     graph.append(dayCell(idList, t))
     const col = Math.floor(n / 7)
     const d = new Date(t)
-    if (d.getUTCMonth() !== lastMonth && d.getUTCDate() <= 7) {
-      const s = el('span', null, d.toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short' }))
+    if (d.getMonth() !== lastMonth && (d.getDate() <= 7 || lastMonth === -1)) {
+      const s = el('span', null, d.toLocaleDateString(undefined, { month: 'short' }))
       s.style.left = `calc(${col} * (var(--size) + var(--gap)))`
       months.append(s)
-      lastMonth = d.getUTCMonth()
+      lastMonth = d.getMonth()
     }
     cols = col + 1
   }
