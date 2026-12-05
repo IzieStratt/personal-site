@@ -254,3 +254,4 @@ setInterval(load, 30000) // the api is cached for 30s
 setInterval(() => { if (data) paintTimes() }, 1000) // counts up every second without refetching
 // background tabs throttle timers, so catch up the moment the tab is shown again
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load() })
+
