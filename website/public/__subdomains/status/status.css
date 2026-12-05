@@ -13,7 +13,13 @@ body { font-family: "xkcd Script local", "xkcd Script", cursive; }
 
 h1 { margin-bottom: 0.4rem; }
 h2 { margin: 2rem 0 0.6rem; }
-.banner { display: inline-flex; align-items: center; gap: 0.7rem; margin: 0.6rem 0 0; padding: 0.6rem 1.1rem; border-radius: 0.75rem; background: var(--card); border: 2px solid var(--unknown); font-size: 1.15rem; }
+.pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0 0; }
+.banner { display: inline-flex; align-items: center; gap: 0.7rem; margin: 0; padding: 0.6rem 1.1rem; border-radius: 0.75rem; background: var(--card); border: 2px solid var(--unknown); font-size: 1.15rem; }
+/* overall uptime wears the same pill language as the status banner */
+.pill { display: inline-flex; align-items: center; margin: 0; padding: 0.6rem 1.1rem; border-radius: 0.75rem; background: var(--card); border: 2px solid var(--unknown); font-size: 1.15rem; }
+.pill.up { border-color: var(--up); }
+.pill.degraded { border-color: var(--degraded); }
+.pill.down { border-color: var(--down); }
 /* same shape language as the row dots: circle up, diamond slow, square down, dashed circle no data */
 .banner::before { content: ""; flex: none; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--unknown); }
 .banner.up { border-color: var(--up); } .banner.up::before { background: var(--up); }
@@ -26,8 +32,6 @@ h2 { margin: 2rem 0 0.6rem; }
 .group > h2 { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; font-size: 1.3rem; }
 .items { list-style: none; margin: 0; padding: 0 0 0 1.2rem; display: grid; gap: 0.5rem; }
 .items li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 0.2rem 0.6rem; align-items: center; padding: 0.5rem 0.9rem; border-radius: 0.75rem; background: var(--card); }
-.items li::before { content: "-"; position: absolute; margin-left: -1.6rem; color: var(--muted); }
-.items li { position: relative; }
 .name { font-size: 1.1rem; }
 .detail { grid-column: 2 / 5; color: var(--muted); font-size: 0.85rem; margin: 0; }
 .pct { color: var(--muted); font-size: 0.9rem; }
@@ -80,3 +84,6 @@ h2 { margin: 2rem 0 0.6rem; }
   .graph-wrap { --size: 0.6rem; --gap: 2px; }
   .legend .cell { --size: 0.6rem; }
 }
+/* the blog scopes these to .comments; the status page needs them without that class */
+.hint { font-size: 1rem; color: var(--muted); margin: 0; }
+.pick > span { font-size: 1rem; color: var(--muted); }
