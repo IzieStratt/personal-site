@@ -19,3 +19,6 @@ __pycache__/
 *.pem
 *.key
 .dev.vars
+
+# the full channel list for vs.izie.top/atetherecords is bundled into the worker but must not be public (see src/atetherecords/README.md)
+src/atetherecords/all-channels.json

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Singular Index of Slack</title>
+<meta name="description" content="hack club's running programs and the channels people actually end up in, with search across every public channel. nobody needs permission to make a channel.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='13' font-size='14' font-family='monospace' font-weight='700'%3E%23%3C/text%3E%3C/svg%3E">
+<meta property="og:title" content="The Singular Index of Slack">
+<meta property="og:description" content="running hack club programs and the channels people end up in, searchable.">
+<meta name="twitter:card" content="summary">
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --dim: #555; --link: #0645ad; --line: #ccc; --mark: #ffe58a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111; --fg: #ddd; --dim: #999; --link: #8ab4f8; --line: #333; --mark: #5c4a00; }
+  }
+  body { max-width: 40em; margin: 0 auto; padding: 1rem; font: 1rem/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  h1 { font-size: 1.6rem; margin: .5rem 0 .25rem; }
+  h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; border-bottom: 1px solid var(--line); padding-bottom: .2rem; }
+  p { margin: .5rem 0; }
+  .dim { color: var(--dim); }
+  .small { font-size: .9rem; }
+  a { color: var(--link); overflow-wrap: anywhere; }
+  li a { font-weight: 600; }
+  ul { padding-left: 1.25rem; margin: .25rem 0; }
+  li { margin: .35rem 0; }
+  .tag { font-size: .75rem; border: 1px solid var(--line); padding: 0 .35em; border-radius: 3px; color: var(--dim); }
+  mark { background: var(--mark); color: inherit; padding: 0 .05em; }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: .5rem; margin: .25rem 0 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
+  #status { min-height: 1.5em; }
+  kbd { font: .8em ui-monospace, monospace; border: 1px solid var(--line); padding: 0 .3em; border-radius: 3px; }
+  footer { margin: 3rem 0 2rem; }
+  #scope button { font: inherit; font-size: .9rem; padding: .15rem .6rem; margin-left: .25rem; background: none; color: var(--fg); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
+  #scope button[aria-pressed=true] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+</style>
+</head>
+<body>
+
+<h1>The Singular Index of Slack</h1>
+<p class="small">links open in slack, you need to be signed in</p>
+<p>hack club has about 36,000 channels. these are the ones people actually use.</p>
+
+<form role="search" onsubmit="return false">
+  <label for="f">search</label>
+  <input id="f" type="search" placeholder="a program, a topic, a channel name" autocomplete="off" spellcheck="false" autofocus>
+</form>
+<p class="small" id="scope" role="group" aria-label="what to search">search in:
+  <button type="button" data-s="page" aria-pressed="false">this page</button>
+  <button type="button" data-s="all" aria-pressed="true">every channel</button></p>
+<p id="status" class="small" aria-live="polite"></p>
+
+<main id="list">
+<section id="finding"><h2>find a ysws</h2>
+<ul>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=ysws">#ysws</a>: ideas and questions</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=ysws-finder">#ysws-finder</a>: find one</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=ysws-bulletin">#ysws-bulletin</a>: whats running</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=ask-the-ysws-orgs">#ask-the-ysws-orgs</a>: ask the orgs</li>
+</ul></section>
+
+<section id="running"><h2>running programs</h2>
+<ul>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=embassy">Embassy</a> <span class="dim">#embassy</span> <span class="dim">1000+/wk</span>: Get a custom-made, personalized Hack Club Passport &amp; ID to collect &amp; bring to events. Fully compatible with Attend Check-In.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=taiyaki">Taiyaki</a> <span class="dim">#taiyaki</span> <span class="dim">1000+/wk</span>: gamedev for 75 hours &amp; we'll take ya to japan :D</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=terra">Terra</a> <span class="dim">#terra</span> <span class="dim">1000+/wk</span>: Code each week, grow your farm, get a laptop!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=phantom">Phantom</a> <span class="dim">#phantom</span> <span class="dim">1000+/wk</span>: Build creative projects for 50 hours, then fly to an escape room hackathon in Philadelphia.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=jame-gam">jame gam</a> <span class="dim">#jame-gam</span> <span class="dim">1000+/wk</span>: a community of teenagers who enter game jams together. build a game, get prizes.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=crossroads">Crossroads</a> <span class="dim">#crossroads</span> <span class="dim">680/wk</span>: 6 cities, 5 days, 30 teens. a life-changing journey across Europe by train. Earn stamps you can spend on your event ticket and prizes like laptops, and 3D printers. We'll wait for you at the station...</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=fallen">Fallen</a> <span class="dim">#fallen</span> <span class="dim">470/wk</span>: Build your dream hardware project for free, present it in Shenzhen, China.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=voyage">Voyage</a> <span class="dim">#voyage</span> <span class="dim">357/wk</span>: Explore Treasure Island with friends, join campaigns, and win prizes!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=shredder">Shredder</a> <span class="dim">#shredder</span> <span class="dim">327/wk</span>: Make Rhythm Games, Play Rhythm Games</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=coral">Coral</a> <span class="dim">#coral</span> <span class="dim">314/wk</span>: Create a project, earn shells, and camp out on a beach in Australia!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=tickets-ysws">Tickets</a> <span class="dim">#tickets-ysws</span> <span class="dim">179/wk</span>: Build a project themed around a movie you love, earn tickets to go watch more movies!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=forge">Forge</a> <span class="dim">#forge</span> <span class="dim">158/wk</span>: Design and build hardware projects - get funding and a ticket to Hackaday Supercon 2026</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=bashed">Bashed</a> <span class="dim">#bashed</span> <span class="dim">130/wk</span>: write shell scripts, conquer challenges, get awesome loot!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=fabricate">Fabricate</a> <span class="dim">#fabricate</span> <span class="dim">115/wk</span>: Design a hardware project and we’ll pay for it</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=relive">Relive</a> <span class="dim">#relive</span> <span class="dim">105/wk</span>: ship 1 hour, keep the stream going (and make me come to your city)!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=leaders">Club Shop</a> <span class="dim">#leaders</span> <span class="dim">104/wk</span>: Don't run your programming club alone, make it a Hack Club! Run workshops, ship projects, get rewards with friends for free!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=haggle">Haggle </a> <span class="dim">#haggle</span> <span class="dim">101/wk</span>: Weekly machine learning contests. Catch fraud, climb the leaderboard, get stickers and prizes!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=cupid">Cupid</a> <span class="dim">#cupid</span> <span class="dim">100/wk</span>: Build LÖVE games in our web editor, get prizes!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=half-life">Half Life</a> <span class="dim">#half-life</span> <span class="dim">91/wk</span>: become a hardware expert in 10 weeks, get a 3D printer</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=fjording">Fjording it</a> <span class="dim">#fjording</span> <span class="dim">52/wk</span>: Code 100 hours, spend a week on a fjord in Norway this April!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=storyboard">Storyboard V3</a> <span class="dim">#storyboard</span> <span class="dim">51/wk</span>: Work on a visual novel, get prizes! ★.+*</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=fellows-fund">Fellows</a> <span class="dim">#fellows-fund</span> <span class="dim">48/wk</span>: spend 9 weeks building and getting users, then pitch to real VCs in San Francisco</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=mc-modding">Hackcraft Mod Edition</a> <span class="dim">#mc-modding</span> <span class="dim">41/wk</span>: Create a Minecraft mod, earn a free game and server hosting!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=sprig">Sprig</a> <span class="dim">#sprig</span> <span class="dim">37/wk</span>: Build a JS game and play it on your own console!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=survive">Survive</a> <span class="dim">#survive</span> <span class="dim">36/wk</span>: Build an offline outdoor project and earn cool camping prizes!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=mipmap">Mipmap</a> <span class="dim">#mipmap</span> <span class="dim">33/wk</span>: Make a game without an engine, earn prizes down your Tech Tree!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=twisted">Twisted</a> <span class="dim">#twisted</span> <span class="dim">26/wk</span>: Join a Twisted YSWS where you build cool projects, complete challenges, and work your way through a roadmap to earn a PC!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=expedition-ireland">Expedition</a> <span class="dim">#expedition-ireland</span> <span class="dim">24/wk</span>: Build whatever you want and track the time you spend making it. Your hours unlock grants for real gear, or a travel grant to our in-person hackathon in Galway, Dec 4 to 6.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=uplink">Uplink</a> <span class="dim">#uplink</span> <span class="dim">15/wk</span> <span class="tag">upcoming</span>: We're running 6 hardware hackathons across the US, and you're invited.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=torque">Torque</a> <span class="dim">#torque</span> <span class="dim">14/wk</span>: Make a project with motors, get it funded! Earn prizes in the shop like pinecils, hotplates, and more.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=bakebuild">BakeBuild</a> <span class="dim">#bakebuild</span> <span class="dim">14/wk</span>: Create a CAD model of a cookie cutter and get a 3D printed version plus cookies!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=boba">Boba Drops</a> <span class="dim">#boba</span> <span class="dim">14/wk</span>: Build a personal website, earn $5 for boba!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=folktale">Folktale</a> <span class="dim">#folktale</span> <span class="dim">13/wk</span>: Learn Python, Make a Game, Get Free Stickers!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=cq">CQ</a> <span class="dim">#cq</span> <span class="dim">11/wk</span>: Build a project about amateur radio, like a custom transceiver, or a logger for your computer, and earn radio-related prizes.</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=molten">Molten</a> <span class="dim">#molten</span> <span class="dim">6/wk</span>: Molten is the coziest hackathon around, happening in Reykjavík in February 2027. RSVP now!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=fusering">FuseRing</a> <span class="dim">#fusering</span> <span class="dim">4/wk</span>: Design a keyring and get your creation plus a carabiner to hang it!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=hacklet">Hacklet</a> <span class="dim">#hacklet</span> <span class="dim">2/wk</span>: Build a creative JavaScript bookmarklet in two hours and earn $10 for a domain!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=re-dream">Re-Dream</a> <span class="dim">#re-dream</span> <span class="dim">2/wk</span>: Make your dream game come to life!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=vibes">Vibes</a> <span class="dim">#vibes</span> <span class="dim">2/wk</span>: Build a website with good vibes (and a little help from AI) and throw a club pizza party!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=swirl">Swirl</a> <span class="dim">#swirl</span> <span class="dim">2/wk</span>: Build a Website Get Free Ice Cream!</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=flavorless">flavorless</a> <span class="dim">#flavorless</span> <span class="dim">0/wk</span>: Build a functional website without any CSS and show off your unique style!</li>
+<li><a href="https://wonders.hackclub.com">Wonders</a> <span class="tag">upcoming</span></li>
+<li><a href="https://jam.modrinth.com">Modrinth</a></li>
+<li><a href="https://battletown.hackclub.com">Battletown</a></li>
+<li><a href="https://tty.hackclub.com">TTY</a></li>
+</ul></section>
+
+<section id="talking"><h2>busy this week</h2>
+<p>human messages in public channels, last 7 days</p>
+<ul>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=lounge">#lounge</a> <span class="dim">(117k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=haven">#haven</a> <span class="dim">(14k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=terra">#terra</a> <span class="dim">(7.7k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=phantom">#phantom</a> <span class="dim">(7k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=jame-gam">#jame-gam</a> <span class="dim">(4.7k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=embassy">#embassy</a> <span class="dim">(2.3k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=taiyaki">#taiyaki</a> <span class="dim">(1.5k)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=pakistan">#pakistan</a> <span class="dim">(398)</span> <span class="dim">1000+/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=minecraft-bridge">#minecraft-bridge</a> <span class="dim">(450)</span> <span class="dim">960/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=atlantis">#atlantis</a> <span class="dim">(2.5k)</span> <span class="dim">747/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=counttoamillion">#counttoamillion</a> <span class="dim">(3.8k)</span> <span class="dim">713/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=crossroads">#crossroads</a> <span class="dim">(858)</span> <span class="dim">680/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=fallen">#fallen</a> <span class="dim">(3.5k)</span> <span class="dim">470/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=phantom-help">#phantom-help</a> <span class="dim">(7k)</span> <span class="dim">435/wk</span></li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=terra-chat">#terra-chat</a> <span class="dim">(1.1k)</span> <span class="dim">367/wk</span></li>
+</ul></section>
+
+<section id="community"><h2>personal and community</h2>
+<ul>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=stelles-cozy-planet">#stelles-cozy-planet</a>: personal channel</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=mitochondria-is-the-powerhouse-of-the-vercell">#mitochondria-is-the-powerhouse-of-the-vercell</a>: community, mostly about other channels</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=confessions">#confessions</a>: anonymous</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=map-of-the-slack">#map-of-the-slack</a>: maps of the channels</li>
+</ul></section>
+
+<section id="global"><h2>global</h2>
+<ul>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=welcome-to-hack-club">#welcome-to-hack-club</a>: start here</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=slack-guide">#slack-guide</a>: how slack works here</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=help">#help</a>: ask a question</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=--help">#--help</a>: where to ask</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=new-channels">#new-channels</a>: new channels</li>
+<li><a href="https://hackclub.slack.com/app_redirect?channel=meta">#meta</a>: about the slack itself</li>
+</ul></section>
+</main>
+
+<div id="more"></div>
+
+<hr>
+
+<footer class="small">
+<p><a href="https://github.com/IzieStratt/ate-the-records">source</a> &middot; <a href="auth/logout">sign out</a></p>
+</footer>
+
+<script>
+// Shared by build.mjs (static HTML) and the page itself (inlined, `export` stripped).
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const chanUrl = (n) => 'https://hackclub.slack.com/app_redirect?channel=' + encodeURIComponent(n);
+// it: { n: channel name, title: program name, d: description, url: fallback link, tag, members }
+function renderItem(it, hl = esc) {
+  const href = it.n ? chanUrl(it.n) : it.url;
+  const lead = it.title ? hl(it.title) : '#' + hl(it.n);
+  const chan = it.title && it.n ? ` <span class="dim">#${hl(it.n)}</span>` : '';
+  const members = it.members ? ` <span class="dim">(${fmt(it.members)})</span>` : '';
+  const act = it.act != null ? ` <span class="dim">${it.act >= 1000 ? '1000+' : it.act}/wk</span>` : '';
+  const tag = it.tag ? ` <span class="tag">${esc(it.tag)}</span>` : '';
+  const d = it.d ? ': ' + hl(it.d) : '';
+  return `<li><a href="${esc(href)}">${lead}</a>${chan}${members}${act}${tag}${d}</li>`;
+}
+const fmt = (n) => (n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : String(n));
+function renderSection(s, i) {
+  return `<section id="${esc(s.key)}"><h2>${esc(s.title)}</h2>\n${s.note ? `<p>${esc(s.note)}</p>\n` : ''}<ul>\n${s.items.map((it) => renderItem(it)).join('\n')}\n</ul></section>`;
+}
+
+let SECTIONS = [{"key":"finding","title":"find a ysws","note":"","items":[{"n":"ysws","d":"ideas and questions","sec":"find a ysws"},{"n":"ysws-finder","d":"find one","sec":"find a ysws"},{"n":"ysws-bulletin","d":"whats running","sec":"find a ysws"},{"n":"ask-the-ysws-orgs","d":"ask the orgs","sec":"find a ysws"}]},{"key":"running","title":"running programs","note":"","items":[{"title":"Embassy","n":"embassy","d":"Get a custom-made, personalized Hack Club Passport & ID to collect & bring to events. Fully compatible with Attend Check-In.","url":"https://embassy.hackclub.com","tag":"","pinned":false,"act":1000,"sec":"running programs"},{"title":"Taiyaki","n":"taiyaki","d":"gamedev for 75 hours & we'll take ya to japan :D","url":"https://taiyaki.hackclub.com","tag":"","pinned":false,"act":1000,"sec":"running programs"},{"title":"Terra","n":"terra","d":"Code each week, grow your farm, get a laptop!","url":"https://terra.hackclub.com","tag":"","pinned":false,"act":1000,"sec":"running programs"},{"title":"Phantom","n":"phantom","d":"Build creative projects for 50 hours, then fly to an escape room hackathon in Philadelphia.","url":"https://phantom.hackclub.com","tag":"","pinned":false,"act":1000,"sec":"running programs"},{"title":"jame gam","n":"jame-gam","d":"a community of teenagers who enter game jams together. build a game, get prizes.","url":"https://jamegam.hackclub.com","tag":"","pinned":false,"act":1000,"sec":"running programs"},{"title":"Crossroads","n":"crossroads","d":"6 cities, 5 days, 30 teens. a life-changing journey across Europe by train. Earn stamps you can spend on your event ticket and prizes like laptops, and 3D printers. We'll wait for you at the station...","url":"https://crossroads.hackclub.com","tag":"","pinned":false,"act":680,"sec":"running programs"},{"title":"Fallen","n":"fallen","d":"Build your dream hardware project for free, present it in Shenzhen, China.","url":"https://fallen.hackclub.com","tag":"","pinned":false,"act":470,"sec":"running programs"},{"title":"Voyage","n":"voyage","d":"Explore Treasure Island with friends, join campaigns, and win prizes!","url":"https://voyage.hackclub.com","tag":"","pinned":false,"act":357,"sec":"running programs"},{"title":"Shredder","n":"shredder","d":"Make Rhythm Games, Play Rhythm Games","url":"https://shredder.hackclub.com/","tag":"","pinned":false,"act":327,"sec":"running programs"},{"title":"Coral","n":"coral","d":"Create a project, earn shells, and camp out on a beach in Australia!","url":"https://coral.hackclub.com?ref=programs","tag":"","pinned":false,"act":314,"sec":"running programs"},{"title":"Tickets","n":"tickets-ysws","d":"Build a project themed around a movie you love, earn tickets to go watch more movies!","url":"https://tickets.hackclub.com/","tag":"","pinned":false,"act":179,"sec":"running programs"},{"title":"Forge","n":"forge","d":"Design and build hardware projects - get funding and a ticket to Hackaday Supercon 2026","url":"https://forge.hackclub.com","tag":"","pinned":false,"act":158,"sec":"running programs"},{"title":"Bashed","n":"bashed","d":"write shell scripts, conquer challenges, get awesome loot!","url":"https://bashed.hackclub.com","tag":"","pinned":false,"act":130,"sec":"running programs"},{"title":"Fabricate","n":"fabricate","d":"Design a hardware project and we’ll pay for it","url":"https://fabricate.hackclub.com/?utm_source=programs_page","tag":"","pinned":false,"act":115,"sec":"running programs"},{"title":"Relive","n":"relive","d":"ship 1 hour, keep the stream going (and make me come to your city)!","url":"https://relive.hackclub.com","tag":"","pinned":false,"act":105,"sec":"running programs"},{"title":"Club Shop","n":"leaders","d":"Don't run your programming club alone, make it a Hack Club! Run workshops, ship projects, get rewards with friends for free!","url":"https://clubs.hackclub.com/","tag":"","pinned":false,"act":104,"sec":"running programs"},{"title":"Haggle ","n":"haggle","d":"Weekly machine learning contests. Catch fraud, climb the leaderboard, get stickers and prizes!","url":"https://haggle.hackclub.com","tag":"","pinned":false,"act":101,"sec":"running programs"},{"title":"Cupid","n":"cupid","d":"Build LÖVE games in our web editor, get prizes!","url":"https://cupid.hackclub.com","tag":"","pinned":false,"act":100,"sec":"running programs"},{"title":"Half Life","n":"half-life","d":"become a hardware expert in 10 weeks, get a 3D printer","url":"https://halflife.hackclub.com","tag":"","pinned":false,"act":91,"sec":"running programs"},{"title":"Fjording it","n":"fjording","d":"Code 100 hours, spend a week on a fjord in Norway this April!","url":"https://fjording.hackclub.com","tag":"","pinned":false,"act":52,"sec":"running programs"},{"title":"Storyboard V3","n":"storyboard","d":"Work on a visual novel, get prizes! ★.+*","url":"https://storyboard.hackclub.com","tag":"","pinned":false,"act":51,"sec":"running programs"},{"title":"Fellows","n":"fellows-fund","d":"spend 9 weeks building and getting users, then pitch to real VCs in San Francisco","url":"https://fellows.hackclub.com","tag":"","pinned":false,"act":48,"sec":"running programs"},{"title":"Hackcraft Mod Edition","n":"mc-modding","d":"Create a Minecraft mod, earn a free game and server hosting!","url":"https://hackcraft.hackclub.com","tag":"","pinned":false,"act":41,"sec":"running programs"},{"title":"Sprig","n":"sprig","d":"Build a JS game and play it on your own console!","url":"https://sprig.hackclub.com","tag":"","pinned":false,"act":37,"sec":"running programs"},{"title":"Survive","n":"survive","d":"Build an offline outdoor project and earn cool camping prizes!","url":"https://survive.hackclub.com","tag":"","pinned":false,"act":36,"sec":"running programs"},{"title":"Mipmap","n":"mipmap","d":"Make a game without an engine, earn prizes down your Tech Tree!","url":"https://mipmap.hackclub.com","tag":"","pinned":false,"act":33,"sec":"running programs"},{"title":"Twisted","n":"twisted","d":"Join a Twisted YSWS where you build cool projects, complete challenges, and work your way through a roadmap to earn a PC!","url":"https://twisted.hackclub.com","tag":"","pinned":false,"act":26,"sec":"running programs"},{"title":"Expedition","n":"expedition-ireland","d":"Build whatever you want and track the time you spend making it. Your hours unlock grants for real gear, or a travel grant to our in-person hackathon in Galway, Dec 4 to 6.","url":"https://expedition.hackclub.com","tag":"","pinned":false,"act":24,"sec":"running programs"},{"title":"Uplink","n":"uplink","d":"We're running 6 hardware hackathons across the US, and you're invited.","url":"https://uplink.hackclub.com?source=programs","tag":"upcoming","pinned":false,"act":15,"sec":"running programs"},{"title":"Torque","n":"torque","d":"Make a project with motors, get it funded! Earn prizes in the shop like pinecils, hotplates, and more.","url":"https://torque.hackclub.com","tag":"","pinned":false,"act":14,"sec":"running programs"},{"title":"BakeBuild","n":"bakebuild","d":"Create a CAD model of a cookie cutter and get a 3D printed version plus cookies!","url":"https://bakebuild.hackclub.com/","tag":"","pinned":false,"act":14,"sec":"running programs"},{"title":"Boba Drops","n":"boba","d":"Build a personal website, earn $5 for boba!","url":"https://boba.hackclub.com","tag":"","pinned":false,"act":14,"sec":"running programs"},{"title":"Folktale","n":"folktale","d":"Learn Python, Make a Game, Get Free Stickers!","url":"https://folktale.hackclub.com","tag":"","pinned":false,"act":13,"sec":"running programs"},{"title":"CQ","n":"cq","d":"Build a project about amateur radio, like a custom transceiver, or a logger for your computer, and earn radio-related prizes.","url":"https://cq.hackclub.com","tag":"","pinned":false,"act":11,"sec":"running programs"},{"title":"Molten","n":"molten","d":"Molten is the coziest hackathon around, happening in Reykjavík in February 2027. RSVP now!","url":"https://molten.hackclub.com","tag":"","pinned":false,"act":6,"sec":"running programs"},{"title":"FuseRing","n":"fusering","d":"Design a keyring and get your creation plus a carabiner to hang it!","url":"https://fusering.hackclub.com","tag":"","pinned":false,"act":4,"sec":"running programs"},{"title":"Hacklet","n":"hacklet","d":"Build a creative JavaScript bookmarklet in two hours and earn $10 for a domain!","url":"https://hacklet.hackclub.com","tag":"","pinned":false,"act":2,"sec":"running programs"},{"title":"Re-Dream","n":"re-dream","d":"Make your dream game come to life!","url":"https://re-dream.hackclub.com","tag":"","pinned":false,"act":2,"sec":"running programs"},{"title":"Vibes","n":"vibes","d":"Build a website with good vibes (and a little help from AI) and throw a club pizza party!","url":"https://vibes.hackclub.com","tag":"","pinned":false,"act":2,"sec":"running programs"},{"title":"Swirl","n":"swirl","d":"Build a Website Get Free Ice Cream!","url":"https://swirl.hackclub.com","tag":"","pinned":false,"act":2,"sec":"running programs"},{"title":"flavorless","n":"flavorless","d":"Build a functional website without any CSS and show off your unique style!","url":"https://flavorless.hackclub.com","tag":"","pinned":false,"act":0,"sec":"running programs"},{"title":"Wonders","n":"","d":"","url":"https://wonders.hackclub.com","tag":"upcoming","pinned":false,"sec":"running programs"},{"title":"Modrinth","n":"","d":"","url":"https://jam.modrinth.com","tag":"","pinned":false,"sec":"running programs"},{"title":"Battletown","n":"","d":"","url":"https://battletown.hackclub.com","tag":"","pinned":false,"sec":"running programs"},{"title":"TTY","n":"","d":"","url":"https://tty.hackclub.com","tag":"","pinned":false,"sec":"running programs"}]},{"key":"talking","title":"busy this week","note":"human messages in public channels, last 7 days","items":[{"n":"lounge","members":117050,"act":1000,"d":"","sec":"busy this week"},{"n":"haven","members":13634,"act":1000,"d":"","sec":"busy this week"},{"n":"terra","members":7706,"act":1000,"d":"","sec":"busy this week"},{"n":"phantom","members":6998,"act":1000,"d":"","sec":"busy this week"},{"n":"jame-gam","members":4724,"act":1000,"d":"","sec":"busy this week"},{"n":"embassy","members":2300,"act":1000,"d":"","sec":"busy this week"},{"n":"taiyaki","members":1549,"act":1000,"d":"","sec":"busy this week"},{"n":"pakistan","members":398,"act":1000,"d":"","sec":"busy this week"},{"n":"minecraft-bridge","members":450,"act":960,"d":"","sec":"busy this week"},{"n":"atlantis","members":2535,"act":747,"d":"","sec":"busy this week"},{"n":"counttoamillion","members":3798,"act":713,"d":"","sec":"busy this week"},{"n":"crossroads","members":858,"act":680,"d":"","sec":"busy this week"},{"n":"fallen","members":3494,"act":470,"d":"","sec":"busy this week"},{"n":"phantom-help","members":6981,"act":435,"d":"","sec":"busy this week"},{"n":"terra-chat","members":1051,"act":367,"d":"","sec":"busy this week"}]},{"key":"community","title":"personal and community","note":"","items":[{"n":"stelles-cozy-planet","d":"personal channel","sec":"personal and community"},{"n":"mitochondria-is-the-powerhouse-of-the-vercell","d":"community, mostly about other channels","sec":"personal and community"},{"n":"confessions","d":"anonymous","sec":"personal and community"},{"n":"map-of-the-slack","d":"maps of the channels","sec":"personal and community"}]},{"key":"global","title":"global","note":"","items":[{"n":"welcome-to-hack-club","d":"start here","sec":"global"},{"n":"slack-guide","d":"how slack works here","sec":"global"},{"n":"help","d":"ask a question","sec":"global"},{"n":"--help","d":"where to ask","sec":"global"},{"n":"new-channels","d":"new channels","sec":"global"},{"n":"meta","d":"about the slack itself","sec":"global"}]}];
+const ACT = {"announcements":1,"lounge":1000,"hq":67,"college-apps":3,"music":7,"code":14,"studycorner":0,"hack-night":5,"linux":18,"ship":43,"hackathons":0,"bot-spam":93,"packages":0,"design":0,"stickers":14,"india-ghost-town":0,"ai":9,"hardware":22,"gamedev":4,"welcome":0,"lgbtq":0,"memes":51,"photography":28,"apple":6,"android":1,"politics":8,"minecraft":117,"counttoamillion":713,"orpheus-legion":0,"frc":2,"art":61,"slack-themes":0,"homelab":3,"math":2,"3d-printing":15,"python":1,"piracy":5,"canvas":0,"hcb":140,"confessions":199,"secret-santa":55,"confessions-meta":2,"covid-command-center":0,"rust":1,"out-of-context":0,"javascript":0,"question-of-the-day":2,"scrapbook":7,"what-is-my-slack-id":261,"summer-of-making":1,"hardware-party":0,"cdn":28,"project-ideas":1,"meta":10,"neighbourhood":41,"community":48,"msw-fast-lane":3,"zrl-land":11,"present":30,"pasture":0,"poll-of-the-day":0,"blahaj-and-chai":8,"hall-of-fame":0,"minecraft-bridge":960,"pakistan":1000,"honest-impressions":2,"temp-email":211,"leaders":104,"emojibot":82,"sprig":37,"fallout":3,"slack-welcome-start":0,"8-ball":0,"amas":8,"hackathon-organizers":4,"blot":0,"electronics":15,"nest":15,"happenings":0,"cooking":9,"open-ai-token":0,"club-grants":2,"hq-engineering":35,"days-of-service":0,"hackclub-leeks":7,"free-stuff":20,"help-wanted":13,"largest-thread-on-slack":6,"ambers-mountain":27,"nest-meta":0,"hack-hour":3,"athena-initiative":7,"boba":14,"eeriergosling":44,"fire-dept":31,"ysws":3,"cider":3,"the-mothership":2,"the-wishing-wall":0,"acon-yaps":2,"special-activities-division":4,"forge-3dp-archive":0,"library":0,"alex-containment-chamber":2,"fraud-land":115,"india":133,"felixs-corner":2,"hackpad":22,"new-channels":1,"ysws-finder":48,"riceathon":0,"bounty":13,"pyramid-scheme":0,"mc-modding":41,"counterspell":0,"neons":5,"hackpad-announcements":0,"ship-talkers":27,"help":219,"treasure-cove":50,"raspapi":0,"hackapet":13,"counterspell-lounge":0,"rate-my-ship":0,"asylum":0,"printing-legion":27,"blueprint":3,"bakebuild":14,"community-logs":0,"scrapyard":0,"scrapyard-bulletin":0,"hack-club-the-game":3,"juice":1,"juice-help":0,"infill":2,"hackducky":0,"juice-bulletin":0,"spaces":15,"astras-thoughts-hot-choco-w-marshmallows":58,"terminal-craft":1,"parliament":2,"swirl":2,"shipwrecked-bulletin":0,"community-announcements":6,"shipwrecked-help":0,"solder":2,"hackatime-dev":2,"journey":0,"shipwrecked":0,"solder-ships":0,"tongyus-bucket":0,"highway-announcements":0,"hacklet":2,"highway":0,"highway-pitstop":0,"siege":0,"hcb-announcements":0,"summer-of-making-bulletin":0,"jake-the-dog-yard":0,"carnival":5,"identity-help":77,"enclosure":0,"athena-award-bulletin":0,"jumpstart":0,"grounded":0,"daydream":0,"gemini":0,"storyboard":51,"daydream-bulletin":0,"nest-help":28,"jumpstart-daydream":0,"fusering":4,"ask-the-shipwrights":2,"hackclub-ai":48,"siege-announcements":0,"siege-help":0,"shiba":0,"shiba-announcements":0,"shiba-help":0,"julia-is-losing-it":286,"ysws-ads":22,"blueprint-announcements":0,"daydream-support":0,"summer-of-making-grand-survey-expedition":0,"milkyway":7,"stasis":0,"moonshot":0,"milkyway-help":1,"milkyway-announcements":0,"stasis-bulletin":0,"moonshot-bulletin":0,"stasis-support":0,"voyage":357,"moonshot-help":1,"storyboard-help":3,"flavortown-construction":0,"campfire-bulletin":0,"midnight":0,"boba-olympics":0,"flavortown-bulletin":0,"flavortown-help":2,"flavortown":10,"community-bounties":5,"lapse-help":21,"campfire":1,"midnight-help":0,"midnight-bulletin":0,"campfire-help":0,"satellite":0,"construct-help":1,"slack-stats":37,"construct":13,"boba-olympics-announcements":0,"construct-announcements":1,"---find-an-engineer-partner-for-your-project":7,"ask-the-ysws-orgs":13,"pyramid-help":0,"jumpstart-help":0,"365-days":24,"jumpstart-bulletin":0,"campfire-flagship-bulletin":0,"hctg-bulletin":0,"pyramid-announcements":0,"magazine":0,"twisted":26,"welcome-to-hack-club":174,"athena-sleepover":0,"hctg-help":0,"sleepover-athena-bulletin":0,"flavorless":0,"vibes":2,"fallout-bulletin":0,"fallout-help":4,"campfire-participant-announcements":0,"scraps-help":22,"campfire-participants":0,"scraps":43,"scraps-bulletin":7,"scraps-activity":0,"enclosure-announcements":0,"jackpot":0,"horizons-bulletin":0,"hackatime-help":85,"horizons-help":4,"horizons":2,"2026-gap-year-fellowship":0,"horizons-polaris":0,"horizons-arcana":0,"stelles-cozy-planet":201,"self":3,"horizons-europa":0,"2026-summer-interns":0,"beest":5,"forge":158,"blueprint-build-guilds":0,"onekey":0,"horizons-equinox":0,"horizons-crux":0,"stardance-help":125,"enclosure-ships":0,"onekey-bulletin":0,"ysws-bulletin":0,"treasure-hunt-ysws":0,"stardance":275,"stardance-bulletin":1,"beest-help":0,"forgery":1,"beest-bulletin":0,"enclosure-help":0,"shrink":6,"stardance-construction":20,"forge-help":100,"lapse-bulletin":0,"forge-bulletin":1,"alchemize-help":4,"alchemize":9,"alchemize-bulletin":0,"keeb":0,"atlantis":747,"fabricate":115,"hc-opportunities":1,"atlantis-help":38,"hackpad-ships":0,"macondo-bulletin":0,"forge-checkpoint":0,"outpost":1,"outpost-projects":0,"outpost-experts":0,"outpost-idea-pool":0,"cq":11,"phantom":1000,"phantom-bulletin":0,"phantom-help":435,"treasure-hunt-bulletbin":0,"survive":36,"outpost-announcements":0,"pixl":95,"pixl-bulletin":0,"atlantis-bulletin":1,"pixl-help":33,"slack-guide":1,"planet":0,"sleepover-support":0,"terra-announcements":1,"terra-help":209,"re-dream":2,"re-dream-bulletin":0,"re-dream-help":6,"ysws-drafts︇":77,"onekey-help":0,"jame-gam-help":202,"jame-gam-announcements":5,"free-ai":7,"jame-gam":1000,"citadel-bulletin":0,"outpost-support":0,"sunbeam-help":0,"sunbeam":0,"sunbeam-announcements":0,"treasure-hunt-help":0,"snowglobe-announcements":2,"molten":6,"torque":14,"torque-announcements":0,"news":0,"atlantis-checkpoint":0,"twisted-bulletin":0,"3am":22,"third-space":44,"athena-announcements":0,"embassy":1000,"haven-organizers-bulletin":2,"haven-construction":2,"haven-support":144,"haven-organizers":11,"haven-delhi":160,"snowglobe-help":46,"fallen":470,"coral-help":39,"3am-announcements":0,"snowglobe":49,"stardance-hardware-feed":3,"stardance-hardware":1,"coral":314,"coral-bulletin":1,"haven-delhi-bulletin":0,"third-space-help":57,"terra":1000,"third-space-bulletin":0,"folktale":13,"twisted-help":16,"jumpstart-haven":6,"taiyaki":1000,"half-life-help":127,"half-life-bulletin":5,"mitochondria-is-the-powerhouse-of-the-vercell":38,"half-life":91,"embassy-bulletin":2,"fabricate-help":246,"fabricate-announcements":0,"coral-checkpoint":0,"fabricate-ships":4,"print-legion-bulletin":0,"haven-wins":1,"dayoneof":26,"dayoneof-submissions":124,"mipmap":33,"dayoneof-help":39,"crescent︇":58,"crescent-help":51,"crescent-bulletin":2,"expedition-ireland":24,"expedition-bulletin":1,"expedition-help":67,"grandma":60,"fellows-fund":48,"contd":25,"grandma-help":8,"haven-bulletin":1,"terra-chat":367,"haven":1000,"taiyaki-bulletin":6,"grandma-bulletin":0,"pixl-checkpoint":0,"taiyaki-construction":42,"mipmap-bulletin":0,"taiyaki-help":176,"contd-bulletin":0,"contd-help":10,"tickets-ysws":179,"fallen-journals":0,"fallen-help":151,"fallen-bulletin":6,"bashed":130,"player-two":1,"fallen-sami":36,"fallen-lulu":16,"haggle":101,"crossroads":680,"shredder":327,"fjording":52,"uplink":15,"shredder-announcements":6,"fjording-bulletin":2,"shredder-help":35,"haven-organizers-help":12,"shredder-construction":4,"bashed-bulletin":0,"crossroads-station":4,"haven-photos":0,"fjording-help":28,"relive":105,"cupid":100,"waiting-room":0};
+const EVENTS = 'https://hackclub.com/api/v1/events?status=ongoing,upcoming&sort=startDate&order=desc';
+const $ = (s) => document.querySelector(s);
+const box = $('#f'), list = $('#list'), more = $('#more'), status = $('#status');
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const words = (s) => norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+
+// ---- live programs (same API hackclub.com/programs uses; falls back to the built-in snapshot) ----
+fetch(EVENTS).then((r) => r.ok ? r.json() : Promise.reject()).then(({ data }) => {
+  const items = data.filter((e) => e.slackChannel || e.url).map((e) => ({
+    title: e.name, n: e.slackChannel || '', d: (e.description || '').replace(/\s+/g, ' ').trim(), url: e.url || '',
+    tag: e.status === 'upcoming' ? 'upcoming' : '', pinned: !!e.pinned, sec: 'Running programs', act: ACT[e.slackChannel],
+  })).sort((a, b) => b.pinned - a.pinned || (b.act ?? -1) - (a.act ?? -1));
+  SECTIONS.find((s) => s.key === 'running').items = items;
+  run();
+}).catch(() => {});
+
+// ---- search ----
+function lev1(a, b, max) { // true if edit distance <= max (tiny DP, words are short)
+  if (Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let min = i;
+    for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); min = Math.min(min, cur[j]); }
+    if (min > max) return false; prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+function tokenScore(t, name, chan, desc, sec) {
+  const nw = words(name).concat(words(chan));
+  if (chan === t || name === t) return 100;
+  if (chan.startsWith(t) || name.startsWith(t)) return 80;
+  if (nw.some((w) => w.startsWith(t))) return 60;
+  if (chan.includes(t) || name.includes(t)) return 45;
+  if (words(desc).some((w) => w.startsWith(t))) return 25;
+  if (desc.includes(t) || sec.includes(t)) return 15;
+  if (t.length >= 4 && nw.some((w) => lev1(w, t, t.length >= 7 ? 2 : 1))) return 10; // typo tolerance
+  return 0;
+}
+function scoreItem(it, toks) {
+  const name = norm(it.title), chan = norm(it.n), desc = norm(it.d), sec = norm(it.sec);
+  let total = 0;
+  for (const t of toks) { const s = tokenScore(t, name, chan, desc, sec); if (!s) return 0; total += s; }
+  return total;
+}
+function highlighter(toks) {
+  if (!toks.length) return esc;
+  const re = new RegExp('(' + toks.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'ig');
+  return (s) => esc(s).replace(re, '<mark>$1</mark>');
+}
+// the full channel list is only handed to someone signed in with hack club auth (401 otherwise)
+let ALL = null, loading = false, LOCKED = false;
+let SCOPE = localStorage.getItem('atr_scope') === 'page' ? 'page' : 'all';
+function paintScope() { document.querySelectorAll('#scope button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.s === SCOPE)); }
+document.querySelector('#scope').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; SCOPE = b.dataset.s; localStorage.setItem('atr_scope', SCOPE); paintScope(); run(); box.focus(); });
+paintScope();
+function loadAll() {
+  if (ALL || loading || LOCKED) return; loading = true;
+  fetch('all-channels.json').then((r) => { if (r.status === 401) LOCKED = true; if (!r.ok) throw 0; return r.json(); })
+    .then((a) => { ALL = a; run(); }).catch(() => { loading = false; if (!LOCKED) ALL = []; run(); }); // any other failure: just search this page
+}
+
+function run() {
+  const raw = box.value.trim();
+  history.replaceState(null, '', raw ? '?q=' + encodeURIComponent(raw) : location.pathname);
+  const toks = norm(raw).replace(/#/g, '').split(/\s+/).filter(Boolean);
+  if (!toks.length) { // browse view
+    list.innerHTML = SECTIONS.map(renderSection).join('\n\n'); more.innerHTML = '';
+    status.innerHTML = '<kbd>/</kbd> to search, <kbd>enter</kbd> opens the first one'; return;
+  }
+  if (SCOPE === 'all') loadAll();
+  const hl = highlighter(toks);
+  const hits = SECTIONS.flatMap((s) => s.items).map((it) => [scoreItem(it, toks), it]).filter((x) => x[0] > 0).sort((a, b) => b[0] - a[0] || (b[1].act ?? ACT[b[1].n] ?? 0) - (a[1].act ?? ACT[a[1].n] ?? 0));
+  const seen = new Set(); for (let i = 0; i < hits.length; i++) { const n = hits[i][1].n; if (n && seen.has(n)) hits.splice(i--, 1); else if (n) seen.add(n); } // one row per channel
+  list.innerHTML = hits.length ? `<h2>on this page</h2><ul>${hits.map(([, it]) => renderItem({ ...it, tag: it.tag }, hl)).join('\n')}</ul>` : '';
+  const shown = new Set(hits.map(([, it]) => it.n));
+  let other = [];
+  if (SCOPE === 'all' && ALL) {
+    other = ALL.filter(([n]) => !shown.has(n)).map(([n, m]) => {
+      const nn = norm(n); let s = 0;
+      for (const t of toks) { const w = words(n); const ts = nn === t ? 100 : nn.startsWith(t) ? 80 : w.some((x) => x.startsWith(t)) ? 60 : nn.includes(t) ? 40 : 0; if (!ts) { s = 0; break; } s += ts; }
+      return [s, n, m];
+    }).filter((x) => x[0] > 0).sort((a, b) => b[0] - a[0] || b[2] - a[2]);
+  }
+  more.innerHTML = SCOPE === 'all' && ALL && other.length ? `<h2>elsewhere</h2><ul>${other.slice(0, 30).map(([, n, m]) => renderItem({ n, members: m }, hl)).join('\n')}</ul>${other.length > 30 ? `<p class="dim small">${other.length - 30} more, add a word.</p>` : ''}` : '';
+  status.innerHTML = `${hits.length} on this page` + (SCOPE === 'page' ? '' : ALL ? `, ${other.length} elsewhere` : LOCKED ? '. <a href="auth/login">sign in with hack club</a> to search every channel' : ', checking the rest…');
+  if (!hits.length && (SCOPE === 'page' || (ALL ? !other.length : LOCKED))) list.innerHTML = '<p>nothing. make it.</p>';
+}
+box.addEventListener('input', run);
+box.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const a = document.querySelector('#list li a, #more li a'); if (a && box.value.trim()) window.open(a.href, '_blank', 'noopener'); }
+  if (e.key === 'Escape') { box.value = ''; run(); box.blur(); }
+});
+addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement !== box) { e.preventDefault(); box.focus(); box.select(); } });
+const q0 = new URLSearchParams(location.search).get('q'); if (q0) { box.value = q0; run(); }
+</script>
+</body>
+</html>
