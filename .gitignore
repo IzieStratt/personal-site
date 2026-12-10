@@ -20,5 +20,5 @@ __pycache__/
 *.key
 .dev.vars
 
-# the full channel list for vs.izie.top/atetherecords is bundled into the worker but must not be public (see src/atetherecords/README.md)
-src/atetherecords/all-channels.json
+# the full channel list for vs.izie.top/atetherecords is bundled into the worker but must not be public (see src/mothball/README.md)
+src/mothball/all-channels.json

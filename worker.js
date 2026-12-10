@@ -7,7 +7,7 @@ import { handleLostfm, syncLostfmSpotify } from './src/lostfm/lostfm.js'
 export { LostfmStore } from './src/lostfm/lostfm.js'
 import { handleBlogAdmin, BLOG_ADMIN_PATHS } from './src/blog/blog-admin.js'
 import { handleAccount } from './src/account/account.js'
-import { handleAtetherecords, atetherecordsPath } from './src/atetherecords/atetherecords.js'
+import { handleMothball, mothballPath } from './src/mothball/mothball.js'
 import { handleStatus, runChecks } from './src/status/status-core.js'
 export { Vibetime } from './src/vibetime/vibetime.js'
 import { prefersMarkdown, AGENT_FILE_ALIAS, RL_LIMIT, RL_WINDOW, rateLimitHit } from './src/agent/agent-core.js'
@@ -115,8 +115,8 @@ const worker = {
       if (agentResponse) return agentResponse
     }
     if (url.hostname === 'vs.izie.top' && url.pathname === '/dgd/api/ngram') return handleDgdNgram(request, url)
-    // the channel index's full channel list, behind Hack Club Auth login (src/atetherecords/atetherecords.js)
-    if (url.hostname === 'vs.izie.top' && atetherecordsPath(url.pathname)) return handleAtetherecords(request, env, url)
+    // the channel index's full channel list, behind Hack Club Auth login (src/mothball/mothball.js)
+    if (url.hostname === 'vs.izie.top' && mothballPath(url.pathname)) return handleMothball(request, env, url)
     if (url.hostname === 'vs.izie.top' && url.pathname.startsWith('/slack/hmojis/')) {
       return handleHmoji(request, env, ctx, url.pathname)
     }
