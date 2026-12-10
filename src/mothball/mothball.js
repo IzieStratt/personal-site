@@ -1,27 +1,30 @@
-// vs.izie.top/atetherecords: the index page itself is public static, but the full channel list (~14k public channel
+// vs.izie.top/mothball: the index page itself is public static, but the full channel list (~14k public channel
 // names, used by its search) is only served to someone signed in with Hack Club Auth.
 // The list is bundled into the worker (not in website/public) so it can't be fetched as a plain asset.
-//   GET /atetherecords/all-channels.json   the list, or 401 {login} without a valid session cookie
-//   GET /atetherecords/auth/login          start HCA login (OIDC)
-//   GET /atetherecords/auth/callback       finish login, set a signed 7 day cookie, back to /atetherecords/
-//   GET /atetherecords/auth/logout
-// Secrets: ATETHERECORDS_OAUTH_CLIENT_ID, ATETHERECORDS_OAUTH_CLIENT_SECRET (an HCA app whose redirect URI is
-// https://vs.izie.top/atetherecords/auth/callback). Optional: ATETHERECORDS_OAUTH_BASE (default https://auth.hackclub.com).
+//   GET /mothball/all-channels.json   the list, or 401 {login} without a valid session cookie
+//   GET /mothball/auth/login          start HCA login (OIDC)
+//   GET /mothball/auth/logout
+//   GET /mothball/auth/callback       finish login, set a signed 7 day cookie, back to /mothball/ (also answers at
+//                                     /atetherecords/auth/callback in case that is still the registered redirect URI)
+//   GET /atetherecords/*              301 to the same path under /mothball (the page used to live there)
+// Secrets: ATETHERECORDS_OAUTH_CLIENT_ID, ATETHERECORDS_OAUTH_CLIENT_SECRET (names kept from before the rename).
+// Optional: ATETHERECORDS_OAUTH_BASE (default https://auth.hackclub.com), ATETHERECORDS_OAUTH_REDIRECT (default https://vs.izie.top/mothball/auth/callback).
 // The session cookie is HMAC-signed with a key derived from the client secret, so there is no state to store.
 import channels from './all-channels.json' with { type: 'json' }
 
-const BASE = 'https://vs.izie.top/atetherecords'
+const BASE = 'https://vs.izie.top/mothball'
+const CALLBACK = `${BASE}/auth/callback` // must match a redirect URI registered on the HCA app; override with ATETHERECORDS_OAUTH_REDIRECT
 const SESSION_SECONDS = 7 * 86400
 const enc = new TextEncoder()
 
-export const atetherecordsPath = (p) => p === '/atetherecords/all-channels.json' || p.startsWith('/atetherecords/auth/')
+export const mothballPath = (p) => p === '/mothball/all-channels.json' || p.startsWith('/mothball/auth/') || p === '/atetherecords' || p.startsWith('/atetherecords/')
 
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
 async function hmacKey(secret) {
   const seed = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const derived = await crypto.subtle.sign('HMAC', seed, enc.encode('atetherecords-session-v1'))
+  const derived = await crypto.subtle.sign('HMAC', seed, enc.encode('mothball-session-v1'))
   return crypto.subtle.importKey('raw', derived, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
 }
 export async function makeSession(secret, sub, now = Date.now()) {
@@ -29,7 +32,7 @@ export async function makeSession(secret, sub, now = Date.now()) {
   return `${body}.${b64(await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(body)))}`
 }
 export async function readSession(secret, cookieHeader, now = Date.now()) {
-  const m = (cookieHeader || '').match(/(?:^|;\s*)atr_session=([^;]+)/)
+  const m = (cookieHeader || '').match(/(?:^|;\s*)mb_session=([^;]+)/)
   if (!m || !secret) return null
   const [body, sig] = m[1].split('.')
   if (!body || !sig) return null
@@ -44,28 +47,35 @@ const json = (obj, status = 200, headers = {}) => new Response(JSON.stringify(ob
 const cookie = (name, value, path, maxAge) => `${name}=${value}; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`
 
 function cfg(env) {
-  const { ATETHERECORDS_OAUTH_CLIENT_ID: id, ATETHERECORDS_OAUTH_CLIENT_SECRET: secret, ATETHERECORDS_OAUTH_BASE: base = 'https://auth.hackclub.com' } = env
-  return id && secret ? { id, secret, authorize: `${base}/oauth/authorize`, token: `${base}/oauth/token`, userinfo: `${base}/oauth/userinfo`, redirect: `${BASE}/auth/callback` } : null
+  const { ATETHERECORDS_OAUTH_CLIENT_ID: id, ATETHERECORDS_OAUTH_CLIENT_SECRET: secret, ATETHERECORDS_OAUTH_BASE: base = 'https://auth.hackclub.com', ATETHERECORDS_OAUTH_REDIRECT: redirect = CALLBACK } = env
+  return id && secret ? { id, secret, authorize: `${base}/oauth/authorize`, token: `${base}/oauth/token`, userinfo: `${base}/oauth/userinfo`, redirect } : null
 }
 
-export async function handleAtetherecords(request, env, url) {
+export async function handleMothball(request, env, url) {
   const o = cfg(env), p = url.pathname
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'method not allowed' }, 405)
 
-  if (p === '/atetherecords/all-channels.json') {
+  // the page used to live at /atetherecords: old links keep working (except the callback, which is the registered redirect URI)
+  if ((p === '/atetherecords' || p.startsWith('/atetherecords/')) && p !== '/atetherecords/auth/callback') {
+    const rest = p.slice('/atetherecords'.length)
+    return new Response(null, { status: 301, headers: { Location: `${BASE}${rest || '/'}${url.search}` } })
+  }
+
+  if (p === '/mothball/all-channels.json') {
     const s = o && (await readSession(o.secret, request.headers.get('Cookie')))
-    if (!s) return json({ error: 'sign in with hack club to search every channel', login: '/atetherecords/auth/login' }, 401)
+    if (!s) return json({ error: 'sign in with hack club to search every channel', login: '/mothball/auth/login' }, 401)
     return json(channels)
   }
   if (!o) return json({ error: 'login is not set up yet' }, 503)
 
-  if (p === '/atetherecords/auth/login') {
+  if (p === '/mothball/auth/login') {
     const state = b64(crypto.getRandomValues(new Uint8Array(18)))
     const q = new URLSearchParams({ response_type: 'code', client_id: o.id, redirect_uri: o.redirect, scope: 'openid', state })
-    return new Response(null, { status: 302, headers: { Location: `${o.authorize}?${q}`, 'Set-Cookie': cookie('atr_state', state, '/atetherecords/auth', 600) } })
+    // the state cookie is Path=/ so it reaches the callback on either path
+    return new Response(null, { status: 302, headers: { Location: `${o.authorize}?${q}`, 'Set-Cookie': cookie('mb_state', state, '/', 600) } })
   }
-  if (p === '/atetherecords/auth/callback') {
-    const st = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)atr_state=([^;]+)/)
+  if (p === '/mothball/auth/callback' || p === '/atetherecords/auth/callback') {
+    const st = (request.headers.get('Cookie') || '').match(/(?:^|;\s*)mb_state=([^;]+)/)
     const code = url.searchParams.get('code')
     if (!st || st[1] !== url.searchParams.get('state')) return json({ error: 'bad state, try signing in again' }, 400)
     if (!code) return json({ error: 'missing code' }, 400)
@@ -77,12 +87,12 @@ export async function handleAtetherecords(request, env, url) {
     const info = ur.ok && (await ur.json())
     if (!info?.sub) return json({ error: 'hack club login failed' }, 502)
     const h = new Headers({ Location: `${BASE}/` })
-    h.append('Set-Cookie', cookie('atr_session', await makeSession(o.secret, info.sub), '/atetherecords', SESSION_SECONDS))
-    h.append('Set-Cookie', cookie('atr_state', '', '/atetherecords/auth', 0))
+    h.append('Set-Cookie', cookie('mb_session', await makeSession(o.secret, info.sub), '/mothball', SESSION_SECONDS))
+    h.append('Set-Cookie', cookie('mb_state', '', '/', 0))
     return new Response(null, { status: 302, headers: h })
   }
-  if (p === '/atetherecords/auth/logout') {
-    return new Response(null, { status: 302, headers: { Location: `${BASE}/`, 'Set-Cookie': cookie('atr_session', '', '/atetherecords', 0) } })
+  if (p === '/mothball/auth/logout') {
+    return new Response(null, { status: 302, headers: { Location: `${BASE}/`, 'Set-Cookie': cookie('mb_session', '', '/mothball', 0) } })
   }
   return json({ error: 'not found' }, 404)
 }
