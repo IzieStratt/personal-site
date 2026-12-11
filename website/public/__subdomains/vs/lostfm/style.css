@@ -1,4 +1,4 @@
-@font-face { font-family: "xkcd Script"; src: url("/cdn/xkcd-script.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "xkcd Script"; src: url("/cdn/fonts/xkcd-script.woff") format("woff"); font-display: swap; }
 
 :root {
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;

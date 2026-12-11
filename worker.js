@@ -16,10 +16,29 @@ import { prefersMarkdown, AGENT_FILE_ALIAS, RL_LIMIT, RL_WINDOW, rateLimitHit } 
 // everything else is in this worker's own assets. Paths and routing are unchanged, only where the file comes from.
 // vs/llms.txt and vs/index.html travel with ReDocumented because the daily sync rewrites the counts in them.
 const DATAMINE_PATH = /^\/__subdomains\/(?:slackdatamineplus(?:\/|$)|vs\/(?:redocumented(?:\/|$)|llms\.txt$|index\.html$|$))/
-function fetchAsset(env, input, init) {
+async function fetchAsset(env, input, init) {
   const path = new URL(input.url || input).pathname
-  return (DATAMINE_PATH.test(path) ? env.DATAMINE : env.ASSETS).fetch(input, init)
+  return withBrowserCache(path, await (DATAMINE_PATH.test(path) ? env.DATAMINE : env.ASSETS).fetch(input, init))
 }
+
+// static assets come back with `max-age=0, must-revalidate`, so browsers re-check every font and image on each page view.
+// let them keep files for a while instead. File names aren't hashed, so a changed file reaches repeat visitors once their copy
+// expires: a week for fonts, images and media, an hour for scripts and stylesheets. HTML and anything else keep the default.
+const LONG_CACHE_EXT = /\.(woff2?|ttf|otf|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|webm)$/i
+const SHORT_CACHE_EXT = /\.(css|js|mjs)$/i
+function withBrowserCache(path, response) {
+  if (response.status !== 200 && response.status !== 304) return response
+  if (!/max-age=0\b/.test(response.headers.get('Cache-Control') || '')) return response
+  const maxAge = LONG_CACHE_EXT.test(path) ? 604800 : SHORT_CACHE_EXT.test(path) ? 3600 : 0
+  if (!maxAge) return response
+  const headers = new Headers(response.headers)
+  headers.set('Cache-Control', `public, max-age=${maxAge}, stale-while-revalidate=86400`)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+}
+
+// fonts moved to /cdn/fonts/; the old addresses keep working because pages outside this repo
+// (vs.izie.top's index.html in IzieStratt/izie-datamine) still point at them
+const MOVED_FONTS = { '/cdn/xkcd-script.woff': '/cdn/fonts/xkcd-script.woff' }
 
 
 // captchasolv.ing is a third-party service: never forward visitor credentials or
@@ -59,6 +78,7 @@ const worker = {
     // sdmp.izie.top is the main address for the Slack datamine pages; the long name redirects to it, keeping the path and query string
     // browsers fetch /favicon.ico unasked and refuse a favicon that redirects across origins, so the icon is served in place on both names
     if (url.pathname === '/favicon.ico') url.pathname = '/favicon.svg'
+    if (MOVED_FONTS[url.pathname]) url.pathname = MOVED_FONTS[url.pathname]
     const sharedPath = url.pathname === '/favicon.svg' || url.pathname.startsWith('/cdn/')
     if (url.hostname === 'slackdatamineplus.izie.top' && !sharedPath) {
       return new Response(null, {
@@ -68,7 +88,7 @@ const worker = {
     }
     // fonts on the main cdn are loaded by every subdomain (account.izie.top etc.), and browsers need CORS for cross-origin fonts
     if (url.hostname === 'izie.top' && /^\/cdn\/.*\.(woff2?|ttf|otf)$/.test(url.pathname)) {
-      const res = await fetchAsset(env, request)
+      const res = await fetchAsset(env, new Request(url, request))
       const headers = new Headers(res.headers)
       headers.set('Access-Control-Allow-Origin', '*')
       return new Response(res.body, { status: res.status, headers })

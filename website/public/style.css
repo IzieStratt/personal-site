@@ -1,6 +1,6 @@
 @font-face {
   font-family: "xkcd Script";
-  src: url("/cdn/xkcd-script.woff") format("woff");
+  src: url("/cdn/fonts/xkcd-script.woff") format("woff");
   font-display: swap;
 }
 
