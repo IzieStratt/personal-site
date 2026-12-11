@@ -52,6 +52,11 @@
     {
       "binding": "HMOJI_ASSETS",
       "id": "01baf867cd7c4e33b12416e851fab709"
+    },
+    // vs.izie.top/mothball: the full channel list lives here (key "all-channels"), not in git (src/mothball/README.md)
+    {
+      "binding": "MOTHBALL",
+      "id": "d7422ee9ab824272abaaf3e8e69c9f82"
     }
   ],
   // blog comments (src/blog/comments.js); schema in blog/schema.sql
