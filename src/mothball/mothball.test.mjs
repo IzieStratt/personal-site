@@ -19,14 +19,20 @@ assert.equal(await readSession('', ck(s), NOW), null, 'no secret configured')
 assert.ok(mothballPath('/mothball/all-channels.json') && mothballPath('/mothball/auth/login') && mothballPath('/atetherecords') && mothballPath('/atetherecords/') && mothballPath('/atetherecords/auth/callback'))
 assert.ok(!mothballPath('/mothball/') && !mothballPath('/mothball') && !mothballPath('/overview/'), 'the static page itself is not handled here')
 
-const env = { ATETHERECORDS_OAUTH_CLIENT_ID: 'cid', ATETHERECORDS_OAUTH_CLIENT_SECRET: secret }
+const LIST = JSON.stringify(Array.from({ length: 1500 }, (_, i) => ({ n: 'c' + i })))
+const kv = (v) => ({ get: async (k, t) => (k === 'all-channels' && t === 'text' ? v : null) })
+const env = { ATETHERECORDS_OAUTH_CLIENT_ID: 'cid', ATETHERECORDS_OAUTH_CLIENT_SECRET: secret, MOTHBALL: kv(LIST) }
 const call = (path, e, headers = {}, method = 'GET') => handleMothball(new Request('https://vs.izie.top' + path, { method, headers }), e, new URL('https://vs.izie.top' + path))
 
 // the list
 let r = await call('/mothball/all-channels.json', env)
 assert.equal(r.status, 401); assert.equal((await r.json()).login, '/mothball/auth/login')
 r = await call('/mothball/all-channels.json', env, { Cookie: ck(await makeSession(secret, 'u', Date.now())) })
-assert.equal(r.status, 200); const list = await r.json(); assert.ok(Array.isArray(list) && list.length > 1000, 'signed in gets the list')
+assert.equal(r.status, 200); const list = await r.json(); assert.ok(Array.isArray(list) && list.length === 1500, 'signed in gets the list from KV')
+r = await call('/mothball/all-channels.json', { ...env, MOTHBALL: kv(null) }, { Cookie: ck(await makeSession(secret, 'u', Date.now())) })
+assert.equal(r.status, 503, 'signed in but nothing loaded')
+r = await call('/mothball/all-channels.json', { ...env, MOTHBALL: undefined }, { Cookie: ck(await makeSession(secret, 'u', Date.now())) })
+assert.equal(r.status, 503, 'no binding at all')
 assert.equal(r.headers.get('cache-control'), 'private, no-store')
 r = await call('/mothball/all-channels.json', {}, { Cookie: ck(s) })
 assert.equal(r.status, 401, 'no secrets set: still locked, never open')
