@@ -1,7 +1,7 @@
 /* same palette and type as the main site (/style.css); this one adds the post bits */
 @font-face {
   font-family: "xkcd Script";
-  src: url("/cdn/xkcd-script.woff") format("woff");
+  src: url("/cdn/fonts/xkcd-script.woff") format("woff");
   font-display: swap;
 }
 

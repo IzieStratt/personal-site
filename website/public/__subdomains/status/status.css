@@ -1,5 +1,5 @@
 /* on top of the blog stylesheet (palette, type) */
-@font-face { font-family: "xkcd Script local"; src: url("https://izie.top/cdn/xkcd-script.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "xkcd Script local"; src: url("https://izie.top/cdn/fonts/xkcd-script.woff") format("woff"); font-display: swap; }
 body { font-family: "xkcd Script local", "xkcd Script", cursive; }
 :root {
   --up: #2f8f4e; --degraded: #b8791a; --down: #5b1a3a; --unknown: #8a8274;
