@@ -18,7 +18,45 @@ import { prefersMarkdown, AGENT_FILE_ALIAS, RL_LIMIT, RL_WINDOW, rateLimitHit } 
 const DATAMINE_PATH = /^\/__subdomains\/(?:slackdatamineplus(?:\/|$)|vs\/(?:redocumented(?:\/|$)|llms\.txt$|index\.html$|$))/
 async function fetchAsset(env, input, init) {
   const path = new URL(input.url || input).pathname
-  return withBrowserCache(path, await (DATAMINE_PATH.test(path) ? env.DATAMINE : env.ASSETS).fetch(input, init))
+  const response = withBrowserCache(path, await (DATAMINE_PATH.test(path) ? env.DATAMINE : env.ASSETS).fetch(input, init))
+  return (input.method || init?.method || 'GET') === 'GET' ? withPreloadHints(response) : response
+}
+
+// pages preload their font with <link rel="preload" as="font">. Copying those tags into a Link header lets Cloudflare send
+// a 103 Early Hints response (zone setting early_hints), so the browser starts on the font while the page is still on its way.
+// Only the start of the page is read (the tags sit in <head>); the rest streams through untouched.
+const PRELOAD_FONT_TAG = /<link rel="preload" href="([^"<>\s]+)" as="font" type="(font\/woff2)" crossorigin>/g
+const PRELOAD_SCAN_BYTES = 8192
+async function withPreloadHints(response) {
+  if (response.status !== 200 || !response.body || !/^text\/html\b/i.test(response.headers.get('Content-Type') || '')) return response
+  const reader = response.body.getReader()
+  const chunks = []
+  let size = 0
+  let finished = false
+  while (size < PRELOAD_SCAN_BYTES) {
+    const { done, value } = await reader.read()
+    if (done) { finished = true; break }
+    chunks.push(value)
+    size += value.byteLength
+  }
+  const decoder = new TextDecoder()
+  const head = chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join('')
+  const links = [...head.matchAll(PRELOAD_FONT_TAG)].map(([, href, type]) => `<${href}>; rel=preload; as=font; type="${type}"; crossorigin`)
+  const body = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk)
+      if (finished) controller.close()
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read()
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    cancel(reason) { return reader.cancel(reason) },
+  })
+  const headers = new Headers(response.headers)
+  if (links.length) headers.append('Link', links.join(', '))
+  return new Response(body, { status: response.status, statusText: response.statusText, headers })
 }
 
 // static assets come back with `max-age=0, must-revalidate`, so browsers re-check every font and image on each page view.
@@ -36,8 +74,7 @@ function withBrowserCache(path, response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
-// fonts moved to /cdn/fonts/; the old addresses keep working because pages outside this repo
-// (vs.izie.top's index.html in IzieStratt/izie-datamine) still point at them
+// fonts moved to /cdn/fonts/; the old address keeps working for pages a browser or cache still holds
 const MOVED_FONTS = { '/cdn/xkcd-script.woff': '/cdn/fonts/xkcd-script.woff' }
 
 
