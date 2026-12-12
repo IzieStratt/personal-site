@@ -10,8 +10,10 @@
     <meta property="og:title" content="Privacy · vs.izie.top">
     <meta property="og:image" content="https://vs.izie.top/og.png">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/cdn/fonts/xkcd-script-latin.woff2" as="font" type="font/woff2" crossorigin>
     <style>
-      @font-face { font-family: "xkcd Script"; src: url("/cdn/fonts/xkcd-script.woff") format("woff"); font-display: swap; }
+      @font-face { font-family: "xkcd Script"; src: url("/cdn/fonts/xkcd-script-latin.woff2") format("woff2"); font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+      @font-face { font-family: "xkcd Script"; src: url("/cdn/fonts/xkcd-script-ext.woff2") format("woff2"); font-display: swap; unicode-range: U+0100-0130, U+0132-0137, U+0139-0148, U+014A-0151, U+0154-017F, U+0190, U+01C4-01C6, U+01CD-01DC, U+01DE-01DF, U+01E2-01E3, U+01E6-01E9, U+01F0-01F5, U+01F8-01FF, U+0218-021B, U+0228-0229, U+0237, U+025B, U+02C7, U+02D8-02D9, U+02DD, U+0300-0303, U+0306-0307, U+030A-030C, U+0320, U+0327, U+0331-0332, U+0386, U+0388-038A, U+038C, U+038E-038F, U+0391-03A1, U+03A3-03A9, U+03AC-03AF, U+03B1-03C9, U+03CC-03CE, U+03D5, U+03F5, U+1E0E-1E0F, U+1E3A-1E3B, U+1E48-1E49, U+1E5E-1E5F, U+1E6E-1E6F, U+1E80-1E87, U+1E94-1E95, U+1E9E, U+1EA0-1EA1, U+1EB8-1EB9, U+1EBC-1EBD, U+1ECA-1ECD, U+1EE4-1EE5, U+1EF2-1EF5, U+20DE, U+20E4, U+210E-210F, U+2113, U+2190, U+2192, U+2196-2199, U+21BC, U+21BF-21C0, U+21C3, U+21CB-21CC, U+21D0-21D3, U+21D6-21D9, U+2202, U+2207, U+220F, U+2211, U+2217-2218, U+221A, U+221E, U+222B, U+2248, U+2260, U+2264-2265, U+226A-226B, U+2297, U+22C5, U+25A1, U+25B3, U+25BD, U+1D400-1D454, U+1D456-1D49B, U+1D6A8-1D6C0, U+1D6C2-1D6DA, U+1D6E2-1D6FA, U+1D6FC-1D71B, U+1D7CE-1D7D7, U+1F382; }
       :root { color: #222; background: #fffdf7; font: 1.2rem/1.55 "xkcd Script", cursive; }
       body { width: min(46rem, calc(100% - 2rem)); margin: 8vh auto; padding: 0; overflow-wrap: anywhere; background: #fffdf7; }
       h1 { margin: 0 0 1.5rem; font-size: clamp(2rem, 7vw, 3.2rem); font-weight: normal; }

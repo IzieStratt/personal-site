@@ -68,6 +68,7 @@ const page = ({ title, body, head = '', foot = '' }) => `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${esc(title)}</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/cdn/fonts/xkcd-script-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/style.css">
     <script src="/cdn/theme.js"></script>
     <link rel="alternate" type="application/atom+xml" title="blog" href="/feed.xml">${head}
