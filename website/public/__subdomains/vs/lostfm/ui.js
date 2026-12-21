@@ -53,7 +53,7 @@ export function art(image, name, cls = 'art') {
 // artist and song names open our own pages (links to listen on Spotify / Apple Music)
 const here = new URL('.', import.meta.url).pathname
 const page = (kind, params) => `${here}${kind}/?${new URLSearchParams(params)}`
-const linked = (text, _url, kind = 'track', artist = '') => {
+export const linked = (text, _url, kind = 'track', artist = '') => {
   if (!text) return ''
   const href = kind === 'artist' ? page('artist', { name: text }) : kind === 'track' && artist ? page('track', { artist, name: text }) : ''
   return href ? `<a class="plain" href="${esc(href)}">${esc(text)}</a>` : esc(text)
@@ -68,7 +68,7 @@ export function ago(ts, now = Date.now() / 1000) {
   return new Date(ts * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short', year: s > 86400 * 300 ? 'numeric' : undefined })
 }
 
-function heatmap(daily) {
+function heatmap(daily, historyHref) {
   const today = new Date(); today.setUTCHours(0, 0, 0, 0)
   const start = new Date(+today - (52 * 7 + today.getUTCDay()) * 864e5)
   const max = Math.max(1, ...Object.values(daily || {}))
@@ -77,9 +77,13 @@ function heatmap(daily) {
     const key = d.toISOString().slice(0, 10)
     const c = daily?.[key] || 0
     const lvl = c ? Math.min(4, 1 + Math.floor((c / max) * 3.999)) : 0
-    cells += `<i title="${key}: ${c} play${c === 1 ? '' : 's'}" style="background:var(--heat${lvl})"></i>`
+    const label = `${key}: ${plays(c)}`
+    const style = `background:var(--heat${lvl})`
+    cells += historyHref && c > 0
+      ? `<a href="${esc(historyHref(key))}" title="${label}" aria-label="${label}" style="${style}" tabindex="-1" data-history></a>`
+      : `<i title="${label}" style="${style}"></i>`
   }
-  return `<div class="heat-wrap"><div class="heat" role="img" aria-label="plays per day over the last year">${cells}</div></div>
+  return `<div class="heat-wrap"><div class="heat" ${historyHref ? 'role="group"' : 'role="img"'} aria-label="plays per day over the last year">${cells}</div></div>
     <div class="legend">less <span class="sw">${[0, 1, 2, 3, 4].map((l) => `<i style="background:var(--heat${l})"></i>`).join('')}</span> more · one square per day (UTC)</div>`
 }
 
@@ -107,8 +111,8 @@ function topTracks(items) {
   </li>`).join('')}</ol>`
 }
 
-function recentRows(stats, limit) {
-  const np = stats.now_playing
+function recentRows(stats, limit, publicHeader) {
+  const np = publicHeader ? null : stats.now_playing
   const rows = []
   if (np) {
     rows.push(`<li class="playing">${art(np.image, np.artist)}
@@ -123,6 +127,18 @@ function recentRows(stats, limit) {
   return `<ol class="rows no-rank">${rows.join('')}</ol>`
 }
 
+function listeningLine(stats) {
+  const current = stats.now_playing
+  const track = current || stats.recent[0]
+  if (!track) return ''
+  return `<aside class="listening-line" aria-label="Latest listening">
+    ${art(track.image, track.artist)}
+    <div class="listening-text"><span class="listening-label">${current ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span> Now playing' : 'Last played'}</span>
+      <span class="listening-track">${linked(track.name, track.url, 'track', track.artist)}</span>
+      <span class="listening-by">${linked(track.artist, '', 'artist')}</span></div>
+  </aside>`
+}
+
 /**
  * Draws a whole profile into `el`.
  * opts: { name, avatar (text or image url), period, onPeriod(p), updated (bool: show "updated" time) }
@@ -134,31 +150,32 @@ export function renderProfile(el, stats, opts) {
   }
   const period = stats.periods[opts.period] ? opts.period : '7d'
   const p = stats.periods[period]
-  const recentLimit = opts.recentLimit || 10
+  const recentLimit = opts.recentLimit || (opts.historyHref ? 5 : 10)
   const since = stats.first ? new Date(stats.first * 1000).toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
   const avatarImg = opts.avatarSrc || safeImage(opts.avatar) // avatarSrc: a file we host ourselves
   el.innerHTML = `
-    <header class="profile">
+    <header class="profile${opts.historyHref ? ' public-profile' : ''}">
       <div class="avatar" aria-hidden="true">${avatarImg ? `<img src="${esc(avatarImg)}" alt="">` : esc(opts.avatar || letter(opts.name))}</div>
       <div>
         <h1>${esc(opts.name)}</h1>
         <p class="since">${since ? `${icon('calendar')} scrobbling since ${esc(since)}` : ''}</p>
         <dl class="counts">
-          <div><dt>Scrobbles</dt><dd>${fmt(stats.total)}</dd></div>
+          <div><dt>${opts.historyHref ? 'Total plays' : 'Scrobbles'}</dt><dd>${fmt(stats.total)}</dd></div>
           <div><dt>Artists</dt><dd>${fmt(stats.artists)}</dd></div>
           <div><dt>Tracks</dt><dd>${fmt(stats.tracks)}</dd></div>
         </dl>
       </div>
+      ${opts.historyHref ? listeningLine(stats) : ''}
     </header>
 
     <section aria-labelledby="h-recent">
       <div class="section-head"><h2 id="h-recent">${icon('clock')} Recent tracks</h2>
-        ${opts.updated ? `<span class="muted">updated ${ago(stats.generated_at)}</span>` : ''}</div>
-      ${recentRows(stats, recentLimit)}
+        ${opts.historyHref ? `<a class="history-link" href="${esc(opts.historyHref())}" data-history>Listening history →</a>` : opts.updated ? `<span class="muted">updated ${ago(stats.generated_at)}</span>` : ''}</div>
+      ${recentRows(stats, recentLimit, opts.historyHref)}
       ${stats.recent.length > recentLimit ? `<button class="more" data-more>Show ${Math.min(50, stats.recent.length)} recent tracks</button>` : ''}
     </section>
 
-    <div class="periods" role="group" aria-label="time period">
+    <div class="periods${opts.historyHref ? ' public-periods' : ''}" role="group" aria-label="chart time period">
       ${PERIODS.map(([k, l]) => `<button data-period="${k}" aria-pressed="${k === period}">${l}</button>`).join('')}
     </div>
 
@@ -179,11 +196,11 @@ export function renderProfile(el, stats, opts) {
 
     <section aria-labelledby="h-activity">
       <div class="section-head"><h2 id="h-activity">${icon('calendar')} Listening activity</h2></div>
-      <div class="card">${heatmap(stats.daily)}</div>
+      <div class="card">${heatmap(stats.daily, opts.historyHref)}${opts.historyHref ? `<a class="history-link activity-link" href="${esc(opts.historyHref())}" data-history>Browse by day →</a>` : ''}</div>
     </section>`
 
   const heat = el.querySelector('.heat-wrap')
   if (heat) heat.scrollLeft = heat.scrollWidth
   el.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => opts.onPeriod(b.dataset.period)))
-  el.querySelector('[data-more]')?.addEventListener('click', () => renderProfile(el, stats, { ...opts, recentLimit: 50 }))
+  el.querySelector('[data-more]')?.addEventListener('click', () => opts.onMore ? opts.onMore() : renderProfile(el, stats, { ...opts, recentLimit: 50 }))
 }
