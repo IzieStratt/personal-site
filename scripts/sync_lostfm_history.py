@@ -77,6 +77,7 @@ def export_rows(db):
 def upload(body, token):
     req = Request(TARGET, data=body, method='POST', headers={
         'Authorization': f'Token {token}', 'Content-Type': 'application/json',
+        'User-Agent': 'lostfm-history-sync/1.0',
     })
     try:
         with build_opener(NoRedirect()).open(req, timeout=30) as r:
