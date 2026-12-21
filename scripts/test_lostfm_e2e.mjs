@@ -28,6 +28,28 @@ test('stats: only the bot token can write, anyone can read', async () => {
   assert.equal((await fetch(u('/api/stats'), { method: 'PUT' })).status, 405)
 })
 
+test('public history only accumulates the public snapshot, deduplicates and omits exact times', async () => {
+  const token = await newToken()
+  const now = Math.floor(Date.now() / 1000), start = Math.floor(now / 86400) * 86400
+  const day = new Date(start * 1000).toISOString().slice(0, 10)
+  const query = () => fetch(u(`/api/history?day=${day}`)).then((r) => r.json())
+  await post('/1/submit-listens', { listen_type: 'single', payload: [listen(start, 'Private inbox track')] }, T(token))
+  const recent = [
+    { ts: start, name: 'Public song', artist: 'Public artist', album: 'Not in day response', url: 'https://open.spotify.com/track/test' },
+    { ts: start + 1, name: 'Public song', artist: 'Public artist' },
+    { ts: start - 1, name: 'Yesterday', artist: 'Public artist' },
+  ]
+  assert.equal((await post('/api/stats', { total: 3, recent })).status, 401)
+  const headers = { authorization: 'Bearer devtoken' }
+  for (const rows of [recent, recent, recent.slice(2)]) {
+    assert.equal((await post('/api/stats', { total: 3, recent: rows }, headers)).status, 200)
+  }
+  assert.deepEqual(await query(), { day, tracks: [{ name: 'Public song', artist: 'Public artist', plays: 2 }] })
+  assert.equal((await fetch(u('/api/history?day=2026-02-30'))).status, 400)
+  assert.equal((await fetch(u('/api/history?day=2999-01-01'))).status, 400)
+  assert.equal((await post(`/api/history?day=${day}`, {})).status, 405)
+})
+
 test('token: only our own page can make one', async () => {
   assert.equal((await fetch(u('/api/token'), { method: 'POST' })).status, 403)
   assert.equal((await fetch(u('/api/token'), { method: 'POST', headers: { origin: 'https://evil.test' } })).status, 403)
