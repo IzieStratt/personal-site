@@ -13,7 +13,7 @@
 // Everything lives in one SQLite-backed Durable Object: the free plan caps KV at 1,000 writes a day,
 // which a 2-minute stats push alone would nearly use up.
 import { DurableObject } from 'cloudflare:workers'
-import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor } from './lostfm-core.js'
+import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor, dayStart, DAY_SECONDS, publicSnapshotRows } from './lostfm-core.js'
 
 const MAX_STATS_BYTES = 2_000_000
 const MAX_SUBMIT_BYTES = 1_000_000
@@ -46,6 +46,17 @@ export async function handleLostfm(request, env, url) {
     return new Response(null, { status: 204, headers: corsHeaders() })
   }
 
+  if (path === '/api/history') {
+    if (request.method !== 'GET') return methodNotAllowed('GET')
+    const day = url.searchParams.get('day')
+    const start = dayStart(day)
+    const today = Math.floor(Date.now() / 1000 / DAY_SECONDS) * DAY_SECONDS
+    if (start === null || start > today || start < today - 371 * DAY_SECONDS) {
+      return json({ error: 'day must be a UTC date within the activity grid (YYYY-MM-DD)' }, 400)
+    }
+    return json({ day, tracks: await stub.publicDay(start) })
+  }
+
   if (path === '/api/stats') {
     if (request.method === 'GET') {
       const body = await stub.getStats()
@@ -60,13 +71,14 @@ export async function handleLostfm(request, env, url) {
       }
       const text = await readCapped(request, MAX_STATS_BYTES)
       if (text === null) return new Response('too large', { status: 413 })
+      let data
       try {
-        const data = JSON.parse(text)
+        data = JSON.parse(text)
         if (typeof data !== 'object' || data === null || typeof data.total !== 'number') throw new Error('shape')
       } catch {
         return new Response('bad json', { status: 400 })
       }
-      await stub.putStats(text)
+      await stub.putStats(text, publicSnapshotRows(data, Math.floor(Date.now() / 1000)))
       return new Response('ok')
     }
     return methodNotAllowed('GET, POST')
@@ -268,6 +280,8 @@ export class LostfmStore extends DurableObject {
       CREATE TABLE IF NOT EXISTS artists (name TEXT PRIMARY KEY, image TEXT, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS lookups (at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS public_listens (ts INTEGER NOT NULL, artist TEXT NOT NULL,
+        name TEXT NOT NULL, PRIMARY KEY (ts, artist, name)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS spotify_states (hash TEXT PRIMARY KEY, account TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS spotify_sources (token TEXT PRIMARY KEY, refresh TEXT NOT NULL, access TEXT, access_exp INTEGER NOT NULL DEFAULT 0,
         cursor INTEGER NOT NULL DEFAULT 0, last_sync INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', error TEXT);
@@ -370,8 +384,26 @@ export class LostfmStore extends DurableObject {
     return this.sql.exec('SELECT v FROM kv WHERE k = ?', 'stats').toArray()[0]?.v ?? null
   }
 
-  putStats(text) {
-    this.sql.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', 'stats', text)
+  putStats(text, rows) {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', 'stats', text)
+      // A publisher retransmits overlapping 50-play windows. Retain each play once.
+      for (let i = 0; i < rows.length; i += 30) {
+        const batch = rows.slice(i, i + 30)
+        const slots = batch.map(() => '(?,?,?)').join(',')
+        this.sql.exec(`INSERT OR IGNORE INTO public_listens (ts, artist, name) VALUES ${slots}`, ...batch.flatMap(({ ts, artist, name }) => [ts, artist, name]))
+      }
+      this.sql.exec('DELETE FROM public_listens WHERE ts < ?', Math.floor(Date.now() / 1000) - 372 * DAY_SECONDS)
+    })
+  }
+
+  publicDay(start) {
+    // Group by track and publish counts only. The precise times, order, and Connect
+    // tables are not part of this endpoint.
+    return this.sql.exec(
+      'SELECT name, artist, COUNT(*) AS plays FROM public_listens WHERE ts >= ? AND ts < ? GROUP BY name, artist ORDER BY plays DESC, name COLLATE NOCASE, artist COLLATE NOCASE, name, artist',
+      start, start + DAY_SECONDS,
+    ).toArray()
   }
 
   createToken(hash) {

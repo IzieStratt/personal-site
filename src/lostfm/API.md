@@ -16,6 +16,9 @@ Base URL: `https://vs.izie.top/lostfm`. Accounts are identified by a scrobble to
 | GET | `/api/me/stats` | token | Your profile: totals, top artists, tracks and albums for 7d / 30d / 365d / all, daily counts, recent plays, now playing. |
 | GET | `/api/inbox?after=N` | token | Raw plays with ids above `N`, 1000 at a time. Use `next` and `more` to page. |
 | GET | `/api/stats` | none | izie's public profile snapshot. |
+| GET | `/api/history?day=YYYY-MM-DD` | none | Track and artist names with play counts for one UTC day in izie's public profile. No exact times or Connect inbox data. |
+
+The public history endpoint returns `{ "day": "2026-11-30", "tracks": [{ "name": "Creep", "artist": "Radiohead", "plays": 2 }] }`. It retains plays seen in the `recent` list of authorized `/api/stats` snapshots within the activity grid's time range. It cannot reconstruct older days from totals; a day can have a nonzero count in `/api/stats` and no corresponding track details. The public page labels those days and can also use its current public recent snapshot.
 
 `/api/me/stats` response, abridged:
 

@@ -102,3 +102,21 @@ export function nowPlayingFor(tok, now, ttl) {
   const n = JSON.parse(tok.now_playing)
   return { name: n.name ?? n.track ?? '', artist: n.artist ?? '', album: n.album ?? '', url: n.url ?? '', image: '' }
 }
+
+// Public history is derived only from the already-public snapshot, never Connect inboxes.
+export const DAY_SECONDS = 86400
+export function dayStart(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null
+  const date = new Date(`${day}T00:00:00Z`)
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day ? +date / 1000 : null
+}
+
+export function publicSnapshotRows(snapshot, now) {
+  if (!Array.isArray(snapshot?.recent)) return []
+  const clean = (value) => typeof value === 'string' ? value.trim().slice(0, 512) : ''
+  return snapshot.recent.slice(0, 50).flatMap((row) => {
+    const name = clean(row?.name), artist = clean(row?.artist), ts = row?.ts
+    if (!name || !artist || !Number.isInteger(ts) || ts < now - 372 * DAY_SECONDS || ts > now + 300) return []
+    return [{ ts, artist, name }]
+  })
+}
