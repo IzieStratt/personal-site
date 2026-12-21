@@ -9,11 +9,13 @@
 //   GET  /lostfm/api/info?type=artist|track&artist=X[&name=Y]   Spotify / Apple Music listen links and artwork, cached
 //   GET  /lostfm/1/validate-token     ListenBrainz-compatible, so scrobbler apps that accept a custom
 //   POST /lostfm/1/submit-listens     ListenBrainz URL (Web Scrobbler, Pano Scrobbler, …) can send plays here
+//   GET  /lostfm/1/user/izie/listens  opted-in owner history (disabled by default)
+//   GET  /lostfm/1/user/izie/listen-count
 //
 // Everything lives in one SQLite-backed Durable Object: the free plan caps KV at 1,000 writes a day,
 // which a 2-minute stats push alone would nearly use up.
 import { DurableObject } from 'cloudflare:workers'
-import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor } from './lostfm-core.js'
+import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor, publicPageOptions, publicListenPage } from './lostfm-core.js'
 
 const MAX_STATS_BYTES = 2_000_000
 const MAX_SUBMIT_BYTES = 1_000_000
@@ -98,6 +100,29 @@ export async function handleLostfm(request, env, url) {
     if (!artist || (type === 'track' && !name)) return json({ error: 'artist (and name for tracks) are required' }, 400)
     const info = await stub.info(type, artist, name, Math.floor(Date.now() / 1000))
     return json(info, 200, { 'cache-control': 'public, max-age=3600' })
+  }
+
+  const historyRoute = /^\/1\/user\/izie\/(listens|listen-count)$/.exec(path)
+  if (historyRoute) {
+    const hash = env.LOSTFM_IZIE_HISTORY_ACCOUNT
+    const headers = { 'access-control-allow-origin': '*' }
+    const respond = (body, status = 200) => json(body, status, headers)
+    if (env.LOSTFM_IZIE_HISTORY_PUBLIC !== 'true' || typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) {
+      return respond({ code: 404, error: 'User not found.' }, 404)
+    }
+    if (request.method !== 'GET') return methodNotAllowed('GET')
+    if (historyRoute[1] === 'listen-count') {
+      const count = await stub.publicHistoryCount(hash)
+      return count === null ? respond({ code: 404, error: 'User not found.' }, 404) : respond({ payload: { count } })
+    }
+    let page
+    try {
+      page = publicPageOptions(url.searchParams)
+    } catch (e) {
+      return respond({ code: 400, error: e.message }, 400)
+    }
+    const result = await stub.publicHistory(hash, page)
+    return result === null ? respond({ code: 404, error: 'User not found.' }, 404) : respond({ payload: { user_id: 'izie', ...result } })
   }
 
   const token = readToken(request, url)
@@ -263,8 +288,9 @@ export class LostfmStore extends DurableObject {
       CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, created INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 0,
         now_playing TEXT, now_playing_at INTEGER);
       CREATE TABLE IF NOT EXISTS listens (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL, listened_at INTEGER NOT NULL,
-        artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, url TEXT, player TEXT, UNIQUE(token, listened_at, track));
+        artist TEXT NOT NULL, track TEXT NOT NULL, album TEXT, url TEXT, player TEXT, artist_names TEXT, UNIQUE(token, listened_at, track));
       CREATE INDEX IF NOT EXISTS listens_token_id ON listens(token, id);
+      CREATE INDEX IF NOT EXISTS listens_token_time_id ON listens(token, listened_at DESC, id DESC);
       CREATE TABLE IF NOT EXISTS artists (name TEXT PRIMARY KEY, image TEXT, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, data TEXT NOT NULL, fetched_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS lookups (at INTEGER NOT NULL);
@@ -272,6 +298,25 @@ export class LostfmStore extends DurableObject {
       CREATE TABLE IF NOT EXISTS spotify_sources (token TEXT PRIMARY KEY, refresh TEXT NOT NULL, access TEXT, access_exp INTEGER NOT NULL DEFAULT 0,
         cursor INTEGER NOT NULL DEFAULT 0, last_sync INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', error TEXT);
     `)
+    if (!this.sql.exec('PRAGMA table_info(listens)').toArray().some(({ name }) => name === 'artist_names')) {
+      this.sql.exec('ALTER TABLE listens ADD COLUMN artist_names TEXT')
+    }
+  }
+
+  publicHistoryCount(hash) {
+    return this.sql.exec('SELECT count FROM tokens WHERE hash = ?', hash).toArray()[0]?.count ?? null
+  }
+
+  publicHistory(hash, { count, ts, id }) {
+    if (!this.tokenExists(hash)) return null
+    const base = 'SELECT id, listened_at, artist, track, album, url, artist_names FROM listens WHERE token = ?'
+    const order = ' ORDER BY listened_at DESC, id DESC LIMIT ?'
+    const rows = id !== null
+      ? this.sql.exec(`${base} AND (listened_at, id) < (?, ?)${order}`, hash, ts, id, count + 1)
+      : ts !== null
+        ? this.sql.exec(`${base} AND listened_at < ?${order}`, hash, ts, count + 1)
+        : this.sql.exec(`${base}${order}`, hash, count + 1)
+    return publicListenPage(rows.toArray(), count)
   }
 
   async artistImage(name, now) {
@@ -481,10 +526,11 @@ export class LostfmStore extends DurableObject {
     const { rows, newest } = spotifyRecentToRows(recent?.items)
     let added = 0
     for (const l of rows) {
+      // Cloudflare rowsWritten also counts index writes. RETURNING counts only new plays.
       added += this.sql.exec(
-        'INSERT OR IGNORE INTO listens (token, listened_at, artist, track, album, url, player) VALUES (?,?,?,?,?,?,?)',
-        token, l.listened_at, l.artist, l.track, l.album, l.url, 'spotify',
-      ).rowsWritten
+        'INSERT OR IGNORE INTO listens (token, listened_at, artist, track, album, url, player, artist_names) VALUES (?,?,?,?,?,?,?,?) RETURNING id',
+        token, l.listened_at, l.artist, l.track, l.album, l.url, 'spotify', l.artist_names?.length ? JSON.stringify(l.artist_names) : null,
+      ).toArray().length
     }
     if (added) this.sql.exec('UPDATE tokens SET count = count + ? WHERE hash = ?', added, token)
     const cur = await api('/me/player/currently-playing')
@@ -508,9 +554,9 @@ export class LostfmStore extends DurableObject {
     let added = 0
     for (const l of listens) {
       added += this.sql.exec(
-        'INSERT OR IGNORE INTO listens (token, listened_at, artist, track, album, url, player) VALUES (?,?,?,?,?,?,?)',
-        hash, l.listened_at, l.artist, l.track, l.album, l.url, l.player,
-      ).rowsWritten
+        'INSERT OR IGNORE INTO listens (token, listened_at, artist, track, album, url, player, artist_names) VALUES (?,?,?,?,?,?,?,?) RETURNING id',
+        hash, l.listened_at, l.artist, l.track, l.album, l.url, l.player, l.artist_names?.length ? JSON.stringify(l.artist_names) : null,
+      ).toArray().length
     }
     // a finished play ends whatever was "now playing"
     this.sql.exec('UPDATE tokens SET count = count + ?, now_playing = NULL WHERE hash = ?', added, hash)

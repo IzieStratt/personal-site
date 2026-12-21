@@ -53,3 +53,19 @@ Scrobblers that accept a custom ListenBrainz URL use the base `https://vs.izie.t
 ## Errors
 
 JSON `{ "error": "…" }` with a normal status code. ListenBrainz paths use `{ "code": N, "error": "…" }`.
+
+## Izie's public listening history
+
+When the owner enables this feed, anyone can read the finished plays in the one configured owner inbox. It does not publish playback state, submission client details, tokens, or any other inbox. Turn off `LOSTFM_IZIE_HISTORY_PUBLIC` to stop fresh reads; this cannot take back copies that clients already downloaded.
+
+- `GET /1/user/izie/listens?count=1000&max_ts=1797887555` returns `{ "payload": { "user_id": "izie", "count": 0, "listens": [], "next_cursor": null } }` when no plays match. The default page size is 25; the maximum is 1000. Results are newest first, strictly before `max_ts` when supplied. Omit the timestamp to start from the latest play. An empty `listens` array means there are no matches.
+- A listen contains `listened_at` (Unix seconds) and `track_metadata` (`artist_name`, `track_name`, optional `release_name`, optional `additional_info`). `additional_info.artist_names` is an array when the source supplied structured artist names. Older music-stalker rows only have the original display string; don't split it on commas. `additional_info.spotify_id` is a Spotify track URL when known.
+- To page without skipping plays that share a second, use the returned `next_cursor` as `?cursor=...` instead of `max_ts`. A null cursor means there is no older page. A `max_ts`-only client can skip ties at page boundaries because the timestamp is exclusive.
+- `GET /1/user/izie/listen-count` returns `{ "payload": { "count": 5285 } }` (example) for the whole published inbox.
+
+### Rollout and backfill
+
+1. Keep `LOSTFM_IZIE_HISTORY_PUBLIC` unset. Create a **dedicated** lostfm inbox that music-stalker does not also import from. Store its raw token in the host's protected `LOSTFM_EXPORT_TOKEN` environment, not in the repo or a command line. Configure `LOSTFM_IZIE_HISTORY_ACCOUNT` in the Worker with the lowercase SHA-256 hex of that dedicated token (not the raw token). Never use a multi-user or private mixed-source inbox for this setting.
+2. On the music-stalker host, confirm the path to the owner's `listens.db`. Run `python3 scripts/sync_lostfm_history.py /path/to/listens.db` first. It opens the source database read-only and prints counts only. A collision or invalid row stops before sending anything rather than dropping part of history.
+3. Backfill with `python3 scripts/sync_lostfm_history.py /path/to/listens.db --send --state /private/path/lostfm-history-sync.sqlite`. It uses the existing scrobble endpoint, at most 1000 listens per request, no redirects, and records a batch only after a successful response. Rerun the same command with the same inbox and checkpoint to catch new rows, including late imports. Run it from a host-owned timer to keep the feed fresh; keep the timer and checkpoint separate from the private inbox ingestion job.
+4. While still disabled, verify that `/api/me/stats` for that dedicated inbox has the expected `total`, separately from the public `/api/stats` snapshot. Enable `LOSTFM_IZIE_HISTORY_PUBLIC` as the string `true` only after scope and counts match. Then verify the anonymous listen-count and at least two pages. For rollback, stop the sync and unset the public switch; this does not touch any private inboxes.

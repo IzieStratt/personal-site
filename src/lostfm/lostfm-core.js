@@ -1,6 +1,9 @@
 // Pure parts of the lostfm worker (no Cloudflare imports), so node can test them.
 const MAX_LISTENS_PER_SUBMIT = 1000
 const FIELD_MAX = 512
+const SPOTIFY_TRACK = /^https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]+$/
+export const cleanListenField = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, FIELD_MAX) : '')
+const artistNames = (v) => Array.isArray(v) ? v.slice(0, 20).map(cleanListenField).filter(Boolean) : []
 
 /** Validates a ListenBrainz submit-listens body. Returns { type, listens: [{listened_at, artist, track, album}] }. */
 export function parseSubmission(body) {
@@ -10,7 +13,7 @@ export function parseSubmission(body) {
   if (!Array.isArray(body.payload) || !body.payload.length) throw new Error('payload must be a non-empty list.')
   if (body.payload.length > MAX_LISTENS_PER_SUBMIT) throw new Error('Too many listens in one request.')
   if (type !== 'import' && body.payload.length !== 1) throw new Error(`${type} takes exactly one listen.`)
-  const clean = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, FIELD_MAX) : '')
+  const clean = cleanListenField
   const listens = body.payload.map((l) => {
     const m = l?.track_metadata
     const artist = clean(m?.artist_name), track = clean(m?.track_name)
@@ -20,14 +23,51 @@ export function parseSubmission(body) {
       throw new Error('listened_at must be a unix timestamp in seconds.')
     }
     const info = m.additional_info || {}
-    const spotify = typeof info.spotify_id === 'string' && /^https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]+$/.test(info.spotify_id) ? info.spotify_id : ''
+    const spotify = typeof info.spotify_id === 'string' && SPOTIFY_TRACK.test(info.spotify_id) ? info.spotify_id : ''
     const origin = clean(info.origin_url)
     const urlOk = /^https:\/\/(music\.apple\.com|open\.spotify\.com|www\.youtube\.com|music\.youtube\.com|soundcloud\.com)\//.test(origin)
-    return { listened_at, artist, track, album: clean(m.release_name), url: spotify || (urlOk ? origin : ''), player: clean(info.media_player || info.submission_client) }
+    const names = artistNames(info.artist_names)
+    return { listened_at, artist, track, album: clean(m.release_name), url: spotify || (urlOk ? origin : ''), player: clean(info.media_player || info.submission_client), ...(names.length ? { artist_names: names } : {}) }
   })
   return { type, listens }
 }
 
+
+const GET_MAX = 1000
+const GET_DEFAULT = 25
+
+export function publicPageOptions(params) {
+  const integer = (text, min) => {
+    if (!/^\d{1,16}$/.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) < min) throw new Error('Invalid paging parameter.')
+    return Number(text)
+  }
+  const count = params.has('count') ? Math.min(integer(params.get('count'), 1), GET_MAX) : GET_DEFAULT
+  const hasBefore = params.has('max_ts')
+  const hasCursor = params.has('cursor')
+  if (hasBefore && hasCursor) throw new Error('Use max_ts or cursor, not both.')
+  if (!hasCursor) return { count, ts: hasBefore ? integer(params.get('max_ts'), 0) : null, id: null }
+  const match = /^(\d{1,16})\.(\d{1,16})$/.exec(params.get('cursor'))
+  if (!match) throw new Error('Invalid cursor.')
+  return { count, ts: integer(match[1], 0), id: integer(match[2], 1) }
+}
+
+export function publicListenPage(rows, count) {
+  const page = rows.slice(0, count)
+  const listens = page.map(({ listened_at, artist, track, album, url, artist_names }) => {
+    const track_metadata = { artist_name: artist, track_name: track }
+    if (album) track_metadata.release_name = album
+    const info = {}
+    if (artist_names) {
+      const names = artistNames(JSON.parse(artist_names))
+      if (names.length) info.artist_names = names
+    }
+    if (SPOTIFY_TRACK.test(url || '')) info.spotify_id = url
+    if (Object.keys(info).length) track_metadata.additional_info = info
+    return { listened_at, track_metadata }
+  })
+  const last = page.at(-1)
+  return { count: listens.length, listens, next_cursor: rows.length > count ? `${last.listened_at}.${last.id}` : null }
+}
 
 const PERIOD_DAYS = [['7d', 7], ['30d', 30], ['365d', 365], ['all', null]]
 const TOP_N = 25
@@ -90,7 +130,8 @@ export function spotifyRecentToRows(items) {
       artist: (t.artists || []).map((a) => a?.name).filter(Boolean).join(', ').slice(0, FIELD_MAX),
       track: String(t.name).slice(0, FIELD_MAX),
       album: String(t.album?.name || '').slice(0, FIELD_MAX),
-      url: /^https:\/\/open\.spotify\.com\/track\//.test(t.external_urls?.spotify || '') ? t.external_urls.spotify : '',
+      url: SPOTIFY_TRACK.test(t.external_urls?.spotify || '') ? t.external_urls.spotify : '',
+      ...(t.artists?.length ? { artist_names: artistNames(t.artists.map((a) => a?.name)) } : {}),
     })
   }
   return { rows, newest }
