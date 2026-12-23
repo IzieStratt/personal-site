@@ -300,7 +300,7 @@ async function updateIncidents(env, results, now) {
   const { store, down, recovered } = step((await kvGet(db, 'incidents')) || {}, results, ITEMS, now)
   if ((down.length || recovered.length) && env.ALERTS && env.ALERT_EMAIL) {
     try {
-      await sendMail(env, mailText(Object.fromEntries(ITEMS.map((i) => [i.id, i.name])), down, recovered))
+      await sendMail(env, mailText(Object.fromEntries(ITEMS.map((i) => [i.id, i.name])), down, recovered, store))
       for (const id of down) store[id].mailed = true
       for (const id of recovered) store[id].mailedUp = true
     } catch (e) {

@@ -39,6 +39,15 @@ test('investigating lapses, and nothing but name, state and times is published',
   const { store } = step({}, r('up', 'down'), items, 0)
   const [seen] = publicIncidents(store, { web: 10 }, items, 5)
   assert.equal(seen.state, 'investigating')
-  assert.deepEqual(Object.keys(seen).sort(), ['id', 'name', 'resolvedAt', 'since', 'state'])
+  assert.deepEqual(Object.keys(seen).sort(), ['id', 'name', 'reason', 'resolvedAt', 'since', 'state'])
+  assert.doesNotMatch(JSON.stringify(seen), /secret/)
   assert.equal(publicIncidents(store, { web: 10 }, items, 11)[0].state, 'detected')
+})
+
+test('the reason comes from the fixed phrases', () => {
+  const two = [...items, { id: 'bot2', name: 'Bot 2', kind: 'beat' }]
+  const why = (results, id) => step({}, results, two, 0).store[id].reason
+  assert.equal(why([{ id: 'bot', state: 'down' }, { id: 'bot2', state: 'up' }], 'bot'), 'stopped running')
+  assert.equal(why([{ id: 'bot', state: 'down' }, { id: 'bot2', state: 'down' }], 'bot'), "the server can't be reached")
+  assert.equal(why([{ id: 'web', state: 'down', detail: '/private/path returned HTTP 503' }], 'web'), 'returning errors (HTTP 503)')
 })

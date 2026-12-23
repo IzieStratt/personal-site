@@ -78,43 +78,23 @@ function label(i) {
   return /paused/.test(i.detail) ? 'paused' : 'no data'
 }
 
-const INCIDENT = {
-  detected: (n) => `${n} is down. It may recover on its own.`,
-  investigating: (n) => `${n} is down. Investigating.`,
-  resolved: (n) => `${n} is back up.`,
-}
-
 function drawIncidents() {
   const box = $('incidents')
   const list = data.incidents || []
   box.hidden = !list.length
   box.replaceChildren(...list.map((i) => {
     const p = el('p', `incident ${i.state}`)
-    p.append(el('b', null, i.state), ` · ${INCIDENT[i.state](i.name)} `, el('span', 'hint', i.resolvedAt ? `resolved ${ago(i.resolvedAt)}` : `since ${ago(i.since)}`))
+    const what = el('span', 'what')
+    what.append(el('b', null, i.name), i.state === 'resolved' ? ' is back up' : `: ${i.reason}`)
+    const tag = i.state === 'resolved' ? `fixed ${ago(i.resolvedAt)}` : `${i.state === 'investigating' ? 'investigating' : 'down'} · ${ago(i.since)}`
+    p.append(el('span', 'mark'), what, el('span', 'tag', tag))
     return p
   }))
 }
 
 function render() {
   drawIncidents()
-  const all = items()
-  const overall = worst(all.map((i) => i.state))
-  const banner = $('banner')
-  banner.className = `banner ${overall}`
-  const names = (state) => all.filter((i) => i.state === state).map((i) => i.name)
-  const list = (arr) => (arr.length > 3 ? `${arr.slice(0, 3).join(', ')} +${arr.length - 3}` : arr.join(', '))
-  const down = names('down'), slow = names('degraded')
-  banner.textContent = down.length ? `down: ${list(down)}` : slow.length ? `slow or stale: ${list(slow)}` : overall === 'unknown' ? 'waiting for the first checks' : 'everything is up'
-
-  newestCheck = Math.max(0, ...all.map((i) => i.checkedAt || 0))
-
-  const overallUp = uptime(ids(), data.days)
-  const op = $('overall')
-  op.hidden = overallUp.days === 0
-  if (overallUp.days) {
-    op.textContent = `${fmtPct(overallUp.pct)} up · ${overallUp.days} day${overallUp.days > 1 ? 's' : ''}`
-    op.className = `pill ${overall}`
-  }
+  newestCheck = Math.max(0, ...items().map((i) => i.checkedAt || 0))
 
   const root = $('groups')
   root.replaceChildren()
@@ -138,7 +118,9 @@ function render() {
       const l = label(i)
       if (l) p.append(el('b', `st ${i.state}`, l), ' · ')
       p.append(`${i.detail}${i.ms != null ? ` · ${i.ms}ms` : ''}`)
-      li.append(p)
+      // a healthy row stays quiet: its detail is a hover away
+      if (l) li.append(p)
+      else li.title = p.textContent
       ul.append(li)
     }
     sec.append(ul)
@@ -170,11 +152,25 @@ function render() {
   paintTimes()
 }
 
+// one quiet line under the title: what's down is the incident list's job, so this only says how things are overall
+function summary() {
+  const all = items()
+  const n = (state) => all.filter((i) => i.state === state).length
+  const parts = []
+  if (n('down')) parts.push(`${n('down')} of ${all.length} down`)
+  else if (n('degraded')) parts.push(`${n('degraded')} slow or stale`)
+  else if (n('up')) parts.push('everything is up')
+  else parts.push('waiting for the first checks')
+  const u = uptime(ids(), data.days)
+  if (u.days) parts.push(`${fmtPct(u.pct)} over ${u.days} day${u.days > 1 ? 's' : ''}`)
+  if (failedRefresh && loadedAt) parts.push(`couldn't refresh, data from ${clock(loadedAt)}`)
+  else if (newestCheck) parts.push(`checked ${clock(newestCheck)}`)
+  return parts.join(' · ')
+}
+
 // relative times are repainted on their own every few seconds, so they keep moving between fetches
 function paintTimes() {
-  const u = $('updated')
-  if (failedRefresh && loadedAt) u.textContent = `couldn't refresh, showing data from ${clock(loadedAt)}`
-  else u.textContent = newestCheck ? `checked every 5 minutes, last ${clock(newestCheck)}` : ''
+  $('summary').textContent = summary()
   const t = document.getElementById('commit-age')
   if (t) t.textContent = clock(Number(t.dataset.at))
 }
@@ -261,8 +257,7 @@ async function load() {
     if (data) { failedRefresh = true; paintTimes() }
     else {
       $('groups').replaceChildren()
-      $('banner').className = 'banner down'
-      $('banner').textContent = "couldn't load the status (that's a status in itself)"
+      $('summary').textContent = "couldn't load the status (that's a status in itself)"
     }
   }
 }
