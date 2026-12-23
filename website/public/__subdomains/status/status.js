@@ -78,7 +78,25 @@ function label(i) {
   return /paused/.test(i.detail) ? 'paused' : 'no data'
 }
 
+const INCIDENT = {
+  detected: (n) => `${n} is down. It may recover on its own.`,
+  investigating: (n) => `${n} is down. Investigating.`,
+  resolved: (n) => `${n} is back up.`,
+}
+
+function drawIncidents() {
+  const box = $('incidents')
+  const list = data.incidents || []
+  box.hidden = !list.length
+  box.replaceChildren(...list.map((i) => {
+    const p = el('p', `incident ${i.state}`)
+    p.append(el('b', null, i.state), ` · ${INCIDENT[i.state](i.name)} `, el('span', 'hint', i.resolvedAt ? `resolved ${ago(i.resolvedAt)}` : `since ${ago(i.since)}`))
+    return p
+  }))
+}
+
 function render() {
+  drawIncidents()
   const all = items()
   const overall = worst(all.map((i) => i.state))
   const banner = $('banner')

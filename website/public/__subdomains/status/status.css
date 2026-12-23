@@ -88,3 +88,9 @@ h2 { margin: 2rem 0 0.6rem; }
 /* the blog scopes these to .comments; the status page needs them without that class */
 .hint { font-size: 1rem; color: var(--muted); margin: 0; }
 .pick > span { font-size: 1rem; color: var(--muted); }
+
+#incidents { margin: 0 0 1.4rem; display: grid; gap: 0.5rem; }
+.incident { margin: 0; padding: 0.7rem 1.1rem; border-radius: 0.75rem; background: var(--card); border: 2px solid var(--down); }
+.incident b { text-transform: uppercase; color: var(--down); }
+.incident.investigating { border-color: var(--degraded); } .incident.investigating b { color: var(--degraded); }
+.incident.resolved { border-color: var(--up); } .incident.resolved b { color: var(--up); }

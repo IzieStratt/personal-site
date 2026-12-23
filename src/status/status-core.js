@@ -3,7 +3,12 @@
 // - "web" checks fetch a public URL; "github" checks read the latest run of a GitHub Actions workflow;
 //   "beat" checks are for things that can't be reached from outside (the Nest bots): they POST /api/heartbeat/<id> every few minutes
 //   with `Authorization: Bearer $STATUS_HEARTBEAT_TOKEN` (secret) and count as up while the last beat is fresh
-// - GET /api/status returns the current state plus per-day history for the graph
+// - GET /api/status returns the current state, open incidents and per-day history for the graph
+// - a service going down is an incident (incidents.js): banner on the page, email to the owner, cleared by itself on recovery
+// - an agent says it is on one with `POST /api/incidents/<id>?state=investigating` (secret STATUS_AGENT_TOKEN; `state=open` to drop it)
+// - the server's nightly encrypted backup arrives at `PUT /api/backup/<name>` (secret BACKUP_TOKEN, write-only, R2 binding BACKUPS)
+
+import { step, publicIncidents, mailText, INVESTIGATING_MS } from './incidents.js'
 
 export const GROUPS = [
   {
@@ -12,6 +17,7 @@ export const GROUPS = [
     items: [
       { id: 'pet', name: "Izie's Pet", kind: 'beat', maxAgeMin: 15 },
       { id: 'mrox', name: 'Mrox', kind: 'beat', maxAgeMin: 15 },
+      { id: 'backup', name: 'Server backups', kind: 'backup', maxAgeMin: 36 * 60 },
     ],
   },
   {
@@ -270,6 +276,40 @@ async function checkBeat(item, env) {
   return { state: 'up', ms: null, detail: `heartbeat ${ago(ageMin)} ago` }
 }
 
+async function checkBackup(item, env) {
+  const at = await kvGet(env.COMMENTS, 'last_backup')
+  if (!at) return { state: 'unknown', ms: null, detail: 'no backup received yet' }
+  const ageMin = (Date.now() - at) / 60000
+  return { state: ageMin > item.maxAgeMin ? 'down' : 'up', ms: null, detail: `last backup ${ago(ageMin)} ago` }
+}
+
+// Cloudflare Email Routing: free to the account's own verified addresses, so there is no key to expire
+async function sendMail(env, { subject, text }) {
+  const { EmailMessage } = await import('cloudflare:email')
+  const from = 'status@izie.top'
+  const raw = [
+    `From: izie status <${from}>`, `To: ${env.ALERT_EMAIL}`, `Subject: ${subject}`,
+    `Message-ID: <${crypto.randomUUID()}@izie.top>`, `Date: ${new Date().toUTCString()}`,
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', text,
+  ].join('\r\n')
+  await env.ALERTS.send(new EmailMessage(from, env.ALERT_EMAIL, raw))
+}
+
+async function updateIncidents(env, results, now) {
+  const db = env.COMMENTS
+  const { store, down, recovered } = step((await kvGet(db, 'incidents')) || {}, results, ITEMS, now)
+  if ((down.length || recovered.length) && env.ALERTS && env.ALERT_EMAIL) {
+    try {
+      await sendMail(env, mailText(Object.fromEntries(ITEMS.map((i) => [i.id, i.name])), down, recovered))
+      for (const id of down) store[id].mailed = true
+      for (const id of recovered) store[id].mailedUp = true
+    } catch (e) {
+      console.error('status alert mail failed, retrying next run:', e?.message)
+    }
+  }
+  await kvSet(db, 'incidents', store)
+}
+
 // the newest commit on main of this repo (what Workers Builds deploys), shown in the page footer. Kept in D1 so the page never waits on GitHub.
 async function refreshCommit(env) {
   try {
@@ -297,6 +337,7 @@ export async function runChecks(env, selfFetch) {
         : item.kind === 'probe' ? await checkProbe(item)
         : item.kind === 'github' ? await checkGithub(item, env)
         : item.kind === 'email' ? await checkEmail()
+        : item.kind === 'backup' ? await checkBackup(item, env)
         : await checkBeat(item, env))().catch(() => ({ state: 'unknown', ms: null, detail: 'check crashed' }))
       return { id: item.id, ...r }
     }),
@@ -326,6 +367,7 @@ export async function runChecks(env, selfFetch) {
   stmts.push(db.prepare('DELETE FROM status_event WHERE at < ?').bind(now - 400 * 86400000))
   stmts.push(db.prepare('DELETE FROM status_daily WHERE day < ?').bind(dayOf(now - 400 * 86400000)))
   await db.batch(stmts)
+  await updateIncidents(env, results, now)
   return results
 }
 
@@ -372,6 +414,36 @@ export async function handleStatus(request, env, url) {
     return json({ on: !(await kvGet(db, 'beats_off')) }, 200, { 'cache-control': 'no-store' })
   }
 
+  const bearer = (secret) => !!secret && safeEqual((request.headers.get('authorization') || '').replace(/^Bearer /i, ''), secret)
+
+  const incident = url.pathname.match(/^\/api\/incidents\/([a-z0-9-]+)$/)
+  if (incident) {
+    if (request.method !== 'POST') return json({ error: 'use POST' }, 405)
+    if (!bearer(env.STATUS_AGENT_TOKEN)) return json({ error: 'unauthorized' }, 401)
+    const state = url.searchParams.get('state')
+    if (state !== 'investigating' && state !== 'open') return json({ error: 'use ?state=investigating or ?state=open' }, 400)
+    if (!ITEM_IDS.has(incident[1])) return json({ error: 'unknown service id' }, 404)
+    const marks = (await kvGet(db, 'investigating')) || {}
+    if (state === 'open') delete marks[incident[1]]
+    else marks[incident[1]] = Date.now() + INVESTIGATING_MS
+    await kvSet(db, 'investigating', marks)
+    return json({ ok: true })
+  }
+
+  const backup = url.pathname.match(/^\/api\/backup\/([a-z0-9]+-\d{8}T\d{6}Z\.tar\.age)$/)
+  if (backup) {
+    if (request.method !== 'PUT') return json({ error: 'use PUT' }, 405)
+    if (!bearer(env.BACKUP_TOKEN)) return json({ error: 'unauthorized' }, 401)
+    if (!env.BACKUPS) return json({ error: 'storage not configured' }, 503)
+    const size = Number(request.headers.get('content-length'))
+    if (!(size > 0 && size <= 90 * 1024 * 1024)) return json({ error: 'bad size' }, 413)
+    // never overwrite: a stolen token must not be able to destroy the copies already here
+    const stored = await env.BACKUPS.put(backup[1], request.body, { onlyIf: { etagDoesNotMatch: '*' } })
+    if (!stored) return json({ error: 'already exists' }, 409)
+    await kvSet(db, 'last_backup', Date.now())
+    return json({ ok: true })
+  }
+
   const beat = url.pathname.match(/^\/api\/heartbeat\/([a-z0-9-]+)$/)
   if (beat) {
     if (request.method !== 'POST' && request.method !== 'GET') return json({ error: 'use POST' }, 405)
@@ -387,10 +459,12 @@ export async function handleStatus(request, env, url) {
 
   if (url.pathname === '/api/status' && request.method === 'GET') {
     const since = dayOf(Date.now() - (HISTORY_DAYS - 1) * 86400000)
-    const [now, daily, commit] = await Promise.all([
+    const [now, daily, commit, incidents, marks] = await Promise.all([
       db.prepare('SELECT id, state, ms, detail, checked_at FROM status_now').all(),
       db.prepare('SELECT day, id, ok, total FROM status_daily WHERE day >= ?').bind(since).all(),
       kvGet(db, 'commit'),
+      kvGet(db, 'incidents'),
+      kvGet(db, 'investigating'),
     ])
     const byId = Object.fromEntries(now.results.map((r) => [r.id, r]))
     const history = {}
@@ -407,7 +481,8 @@ export async function handleStatus(request, env, url) {
         checkedAt: byId[i.id]?.checked_at || null,
       })),
     }))
-    return json({ groups, history, commit, days: HISTORY_DAYS, generatedAt: Date.now() }, 200, { 'cache-control': 'public, max-age=30' })
+    const open = publicIncidents(incidents || {}, marks || {}, ITEMS, Date.now())
+    return json({ groups, incidents: open, history, commit, days: HISTORY_DAYS, generatedAt: Date.now() }, 200, { 'cache-control': 'public, max-age=30' })
   }
 
   return json({ error: 'not found' }, 404)

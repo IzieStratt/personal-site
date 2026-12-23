@@ -22,6 +22,10 @@
   ],
   // status checks (src/status/status-core.js), results land in the COMMENTS D1 database
   "triggers": { "crons": ["*/5 * * * *"] },
+  // status.izie.top alert mail (src/status): only to addresses verified in Email Routing; the address is the secret ALERT_EMAIL
+  "send_email": [{ "name": "ALERTS" }],
+  // the server's nightly encrypted backups land here through PUT status.izie.top/api/backup/<name>
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "izie-backups" }],
   "assets": {
     "directory": "./website/public",
     "binding": "ASSETS",
