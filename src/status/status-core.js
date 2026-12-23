@@ -236,19 +236,23 @@ async function checkEmail() {
   return { state: 'up', ms: Date.now() - start, detail: 'MX records point at Cloudflare' }
 }
 
+// A pull request's run says whether that change is good, not whether the service is; and a run that was
+// cancelled, skipped or is waiting for approval never ran at all.
+const countsAsRun = (r) => !r.event?.startsWith('pull_request') && !['cancelled', 'skipped', 'action_required'].includes(r.conclusion)
+
 async function checkGithub(item, env) {
   const start = Date.now()
   try {
     const headers = { 'user-agent': 'izie-status/1', accept: 'application/vnd.github+json' }
     if (env.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`
     const res = await fetch(
-      `https://api.github.com/repos/${item.repo}/actions/workflows/${item.workflow}/runs?per_page=5&status=completed`,
+      `https://api.github.com/repos/${item.repo}/actions/workflows/${item.workflow}/runs?per_page=30&status=completed&exclude_pull_requests=true`,
       { headers, signal: AbortSignal.timeout(10000) },
     )
     const ms = Date.now() - start
     // the GitHub API itself failing says nothing about the workflow; don't record a false outage
     if (!res.ok) return { state: 'unknown', ms, detail: `GitHub API ${res.status}` }
-    const runs = (await res.json()).workflow_runs?.filter((r) => r.conclusion !== 'cancelled' && r.conclusion !== 'skipped') || []
+    const runs = (await res.json()).workflow_runs?.filter(countsAsRun) || []
     if (!runs.length) return { state: 'unknown', ms, detail: 'no runs yet' }
     const last = runs[0]
     const ageMin = (Date.now() - Date.parse(last.updated_at)) / 60000
@@ -322,6 +326,14 @@ async function refreshCommit(env) {
   } catch {}
 }
 
+// one slow or dropped request is not an outage: a web check has to fail twice in a row to count
+export async function twice(check, waitMs = 5000) {
+  const first = await check()
+  if (first.state !== 'down') return first
+  await new Promise((r) => setTimeout(r, waitMs))
+  return check()
+}
+
 // run every check, store the results. Called from the scheduled handler.
 export async function runChecks(env, selfFetch) {
   SELF = selfFetch || null
@@ -333,8 +345,8 @@ export async function runChecks(env, selfFetch) {
   const results = await Promise.all(
     ITEMS.map(async (item) => {
       const r = await (async () =>
-        item.kind === 'web' ? await checkWeb(item)
-        : item.kind === 'probe' ? await checkProbe(item)
+        item.kind === 'web' ? await twice(() => checkWeb(item))
+        : item.kind === 'probe' ? await twice(() => checkProbe(item))
         : item.kind === 'github' ? await checkGithub(item, env)
         : item.kind === 'email' ? await checkEmail()
         : item.kind === 'backup' ? await checkBackup(item, env)
