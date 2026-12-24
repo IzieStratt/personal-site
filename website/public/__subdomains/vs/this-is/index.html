@@ -5,17 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>This Is generator (no ads, full res)</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/cdn/fonts/xkcd-script-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/cdn/fonts/this-is.css">
+    <script src="/cdn/theme.js"></script>
+    <script src="/cdn/dropdown.js" defer></script>
     <style>
-      :root { color: #222; background: #fffdf7; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-      body { width: min(60rem, calc(100% - 2rem)); margin: 4vh auto 8vh; padding: 0; overflow-wrap: anywhere; }
-      h1 { margin: 0 0 0.25rem; font-size: clamp(1.8rem, 6vw, 2.5rem); font-weight: 700; letter-spacing: -0.01em; }
-      .sub { margin: 0 0 1.25rem; }
-      a { color: #315f9d; }
-      .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 20rem); gap: 1.5rem; align-items: start; }
-      @media (max-width: 52rem) { .wrap { grid-template-columns: 1fr; } }
-      #stage { position: relative; width: 100%; aspect-ratio: 1 / 1; background: #eee; border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.15); touch-action: none; }
-      #card { display: block; width: 100%; height: 100%; cursor: grab; border-radius: 6px; }
+      main { width: min(60rem, calc(100% - 2rem)); margin-bottom: 4rem; overflow-wrap: anywhere; }
+      a { color: var(--focus); }
+      .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 21rem); gap: 1.5rem; align-items: start; }
+      @media (max-width: 52rem) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+      #stage { position: relative; width: 100%; aspect-ratio: 1 / 1; background: #eee; border: 2px solid var(--fg); border-radius: 0.75rem; touch-action: none; }
+      #card { display: block; width: 100%; height: 100%; cursor: grab; border-radius: 0.6rem; }
       #card.dragging { cursor: grabbing; }
       .pic-box { position: absolute; border: 2px dashed #e374d6; box-shadow: 0 0 0 1px rgba(0,0,0,.4); cursor: move; touch-action: none; box-sizing: border-box; }
       .pic-box i { position: absolute; width: 14px; height: 14px; background: #e374d6; border: 2px solid #171211; border-radius: 3px; }
@@ -24,23 +25,27 @@
       .pic-box i[data-handle="sw"] { left: -8px; bottom: -8px; cursor: nesw-resize; }
       .pic-box i[data-handle="se"] { right: -8px; bottom: -8px; cursor: nwse-resize; }
       #stage:not(.has-image) .pic-box { display: none; }
-      #hint { position: absolute; left: 0; right: 0; bottom: 0.5rem; text-align: center; font: 0.9rem/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #555; pointer-events: none; }
+      #hint { position: absolute; left: 0; right: 0; bottom: 0.5rem; text-align: center; font-size: 1rem; color: #444; pointer-events: none; }
       #stage.has-image #hint { display: none; }
-      .panel { display: grid; gap: 0.75rem; }
-      label { display: grid; gap: 0.25rem; font-size: 0.9rem; color: #444; }
-      input[type="text"], select { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #bbb; border-radius: 4px; background: #fff; width: 100%; box-sizing: border-box; }
+      .panel { display: grid; gap: 0.75rem; font-size: 1.05rem; }
+      label { display: grid; gap: 0.25rem; }
+      label.check { display: flex; align-items: center; gap: 0.5rem; }
+      input[type="text"] { font: inherit; padding: 0.35rem 0.8rem; border: 2px solid var(--fg); border-radius: 0.75rem; background: transparent; color: var(--fg); width: 100%; box-sizing: border-box; }
       .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-      input[type="color"] { width: 2.4rem; height: 2rem; padding: 0; border: 1px solid #bbb; background: none; }
-      button { font: inherit; font-size: 0.95rem; padding: 0.5rem 0.9rem; border: 1px solid #315f9d; background: #315f9d; color: #fff; border-radius: 4px; cursor: pointer; }
-      button.ghost { background: #fff; color: #315f9d; }
-      .small { font-size: 0.9rem; color: #555; margin: 0; }
-      #status { min-height: 1.2em; font-size: 0.95rem; color: #2e7d32; margin: 0; }
+      input[type="color"] { width: 3rem; height: 2.2rem; padding: 0; border: 2px solid var(--fg); border-radius: 0.5rem; background: none; }
+      .row button, .recipes button { font: inherit; font-size: 1rem; padding: 0.3rem 0.8rem; border: 1px solid var(--fg); border-radius: 999px; background: none; color: var(--fg); cursor: pointer; }
+      .row button:hover, .recipes button:hover, button#download { background: var(--fg); color: var(--bg); }
+      .row button#download:hover { transform: translateY(-2px) rotate(-1deg); }
+      .recipes { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+      .recipes li { display: flex; gap: 0.15rem; }
+      .small { font-size: 0.95rem; opacity: 0.75; margin: 0; }
+      #status { min-height: 1.5em; margin: 0; }
     </style>
   </head>
   <body>
     <main>
       <h1>This Is, but for anything</h1>
-      <p class="sub">No ads, no account, no watermark. Paste an image anywhere on this page (Ctrl/Cmd+V), drop one on the card, or pick a file. Drag the name or label to move it. Drag the dashed picture box to move the picture, or drag a corner to rescale it. Drag a corner to rescale from the opposite corner. Hold Shift to scale from the centre with the proportions kept.</p>
+      <p class="subtitle">No ads, no account, no watermark. Paste an image anywhere on this page (Ctrl/Cmd+V), drop one on the card, or pick a file. Drag the name or label to move it. Drag the dashed picture box to move the picture, or drag a corner to rescale from the opposite corner. Hold Shift to scale from the centre with the proportions kept.</p>
 
       <div class="wrap">
         <div id="stage">
@@ -49,8 +54,8 @@
         </div>
 
         <div class="panel">
-          <label>Layout
-            <select id="style" data-native>
+          <label><span>Layout</span>
+            <select id="style" data-fancy>
               <option value="classic" selected>Old: Iconic template</option>
               <option value="new">New: current Spotify look</option>
             </select>
@@ -65,8 +70,9 @@
             <label>Top colour <input id="topColor" type="color" value="#f6f9f6"></label>
             <label>Bottom colour <input id="bottomColor" type="color" value="#efb54b"></label>
           </div>
-          <label>Export size
-            <select id="exportSize" data-native>
+          <label class="check"><input id="auto" type="checkbox" checked> Bottom colour from the picture</label>
+          <label><span>Export size</span>
+            <select id="exportSize" data-fancy>
               <option value="1080">1080 × 1080</option>
               <option value="2160" selected>2160 × 2160 (2×)</option>
               <option value="3000">3000 × 3000 (max)</option>
@@ -82,9 +88,17 @@
             <button id="stretch" class="ghost">Stretch to fit</button>
             <button id="reset" class="ghost">Reset layout</button>
           </div>
+          <label>Recipe name
+            <input id="recipeName" type="text" maxlength="30" placeholder="My band cards" autocomplete="off">
+          </label>
+          <div class="row">
+            <button id="save">Save recipe</button>
+            <button id="share">Copy recipe link</button>
+          </div>
+          <ul id="recipes" class="recipes" aria-label="Saved recipes"></ul>
           <input id="file" type="file" accept="image/*" hidden>
           <p id="status" role="status"></p>
-          <p class="small">Everything runs in your browser. Nothing is uploaded anywhere. Switching layout resets the text and picture positions and the colours to that layout's defaults.</p>
+          <p class="small">Everything runs in your browser. Nothing is uploaded anywhere. A recipe keeps the layout, text, colours and positions, not the picture. Switching layout resets the text and picture positions and the colours to that layout's defaults.</p>
         </div>
       </div>
     </main>
@@ -98,6 +112,7 @@
       const els = {
         style: $("style"), name: $("name"), label: $("label"), top: $("topColor"), bottom: $("bottomColor"),
         exp: $("exportSize"), status: $("status"), file: $("file"), download: $("download"), copy: $("copy"),
+        auto: $("auto"), recipeName: $("recipeName"), recipes: $("recipes"),
       };
 
       // Two layouts. All numbers are fractions of the card (0..1). Positions are centres.
@@ -130,6 +145,7 @@
       let pic = { x: 0.1, y: 0.25, w: 0.8, h: 0.8 };
       let hits = {};      // text hit areas, filled during render, in card coords (0..1)
       let drag = null;
+      let slot = null;       // where a recipe puts pictures; null is the layout's own photo area
 
       // Moves/resizes a box (fractions of the card). `handle` is "drag" or a corner: nw, ne, sw, se.
       const MIN_SIDE = 0.03;
@@ -177,7 +193,7 @@
       let future = [];
       function snapshot() {
         return {
-          style, layout: structuredClone(layout), pic: { ...pic }, picture,
+          style, layout: structuredClone(layout), pic: { ...pic }, picture, slot, auto: els.auto.checked,
           top: els.top.value, bottom: els.bottom.value, name: els.name.value, label: els.label.value,
         };
       }
@@ -192,6 +208,8 @@
         layout = structuredClone(snap.layout);
         pic = { ...snap.pic };
         picture = snap.picture;
+        slot = snap.slot;
+        els.auto.checked = snap.auto;
         els.top.value = snap.top;
         els.bottom.value = snap.bottom;
         els.name.value = snap.name;
@@ -267,6 +285,36 @@
         return "#" + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, "0")).join("");
       }
 
+      function isDark(hex) {
+        const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+        return 0.299 * r + 0.587 * g + 0.114 * b < 115;
+      }
+
+      // The picture's main colour: the fullest bucket of a small copy, with vivid pixels counting for more than grey ones.
+      function mainColour(img) {
+        const c = document.createElement("canvas");
+        c.width = c.height = 48;
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(img, 0, 0, 48, 48);
+        const data = x.getImageData(0, 0, 48, 48).data;
+        const buckets = new Map();
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 128) continue;
+          const rgb = [data[i], data[i + 1], data[i + 2]];
+          const weight = 0.05 + (Math.max(...rgb) - Math.min(...rgb)) / 255;
+          const key = rgb.map((v) => v >> 5).join();
+          const b = buckets.get(key) || { weight: 0, sum: [0, 0, 0] };
+          b.weight += weight;
+          rgb.forEach((v, k) => (b.sum[k] += v * weight));
+          buckets.set(key, b);
+        }
+        const best = [...buckets.values()].sort((a, b) => b.weight - a.weight)[0];
+        return best && "#" + best.sum.map((v) => Math.round(v / best.weight).toString(16).padStart(2, "0")).join("");
+      }
+      function applyAutoColour() {
+        if (els.auto.checked && picture) els.bottom.value = mainColour(picture) || els.bottom.value;
+      }
+
       // Renders the whole card at `size` px into `target` (a canvas).
       function render(target, size) {
         const G = STYLES[style];
@@ -290,7 +338,7 @@
         c.fillRect(0, size * G.split, size, size - size * G.split);
 
         // Soft white cloud behind the title (classic only)
-        if (G.cloud) {
+        if (G.cloud && !isDark(topC)) {
           c.save();
           c.translate(size * 0.5, size * 0.25);
           c.scale(1, 0.28);
@@ -311,7 +359,8 @@
         // Label (letter-spaced caps)
         const labelText = (els.label.value || "").toUpperCase();
         const labelPx = size * G.labelPx;
-        c.fillStyle = "#111111";
+        const inkOn = (y) => isDark(y < G.split ? topC : botC) ? "#ffffff" : "#111111";
+        c.fillStyle = inkOn(layout.label.y);
         c.textBaseline = "middle";
         c.font = `${G.labelWeight} ${labelPx}px ${FONT}`;
         if (labelText) {
@@ -332,7 +381,7 @@
         }
         const nw = c.measureText(nameText).width;
         c.textAlign = "center";
-        c.fillStyle = "#111111";
+        c.fillStyle = inkOn(layout.name.y);
         c.fillText(nameText, layout.name.x * size, layout.name.y * size);
         hits.name = { x0: (layout.name.x * size - nw / 2) / size, x1: (layout.name.x * size + nw / 2) / size, y0: layout.name.y - namePx * 0.5 / size, y1: layout.name.y + namePx * 0.5 / size };
 
@@ -376,7 +425,7 @@
 
       // Default picture box for the current layout: contain-fit into the photo area, undistorted.
       function defaultPicBox(img) {
-        const P = STYLES[style].photo;
+        const P = slot || STYLES[style].photo;
         const a = img.naturalWidth / img.naturalHeight;
         let w = P.w, h = w / a;
         if (h > P.h) { h = P.h; w = h * a; }
@@ -393,6 +442,7 @@
           pushHistory();
           picture = img;
           pic = defaultPicBox(img);
+          applyAutoColour();
           syncPicBox();
           draw();
           setStatus(source ? `Picture added (${source})` : "Picture added");
@@ -440,7 +490,7 @@
       $("stretch").addEventListener("click", () => {
         if (!picture) return setStatus("Add a picture first");
         pushHistory();
-        const P = STYLES[style].photo;
+        const P = slot || STYLES[style].photo;
         pic = { x: P.x, y: P.y, w: P.w, h: P.h };
         syncPicBox();
         draw();
@@ -449,6 +499,7 @@
       $("reset").addEventListener("click", () => {
         pushHistory();
         layout = structuredClone(STYLES[style]);
+        slot = null;
         if (picture) pic = defaultPicBox(picture);
         syncPicBox();
         draw();
@@ -463,7 +514,9 @@
         layout = structuredClone(G);
         els.top.value = G.topColor;
         els.bottom.value = G.bottomColor;
+        slot = null;
         if (picture) pic = defaultPicBox(picture);
+        applyAutoColour();
         syncPicBox();
         draw();
         setStatus(style === "new" ? "New Spotify layout" : "Kapwing template layout");
@@ -537,6 +590,88 @@
         el.addEventListener("focus", pushHistory);
         el.addEventListener("input", draw);
       }
+      // picking a colour by hand keeps it
+      els.bottom.addEventListener("input", () => { els.auto.checked = false; });
+      els.auto.addEventListener("change", () => { applyAutoColour(); draw(); });
+
+      // ---- Recipes: everything but the picture, kept in this browser or packed into a link ----
+      const STORE = "this-is-recipes";
+      function recipe() {
+        return { style, label: els.label.value, name: els.name.value, top: els.top.value, bottom: els.bottom.value,
+          auto: els.auto.checked, at: { label: layout.label, name: layout.name }, pic: picture ? pic : slot };
+      }
+      // a recipe can come from anyone's link: take only what has the right shape
+      function applyRecipe(r) {
+        if (!r || !Object.hasOwn(STYLES, r.style)) return false;
+        const num = (v, lo, hi, d) => (Number.isFinite(v) ? clamp(v, lo, hi) : d);
+        const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+        const colour = (v, d) => (/^#[0-9a-f]{6}$/i.test(v) ? v : d);
+        pushHistory();
+        style = els.style.value = r.style;
+        const G = STYLES[style];
+        layout = structuredClone(G);
+        for (const k of ["label", "name"]) layout[k] = { x: num(r.at?.[k]?.x, -0.2, 1.2, G[k].x), y: num(r.at?.[k]?.y, -0.2, 1.2, G[k].y) };
+        els.label.value = text(r.label, 30);
+        els.name.value = text(r.name, 60);
+        els.top.value = colour(r.top, G.topColor);
+        els.bottom.value = colour(r.bottom, G.bottomColor);
+        els.auto.checked = r.auto === true;
+        slot = r.pic ? { x: num(r.pic.x, 0, 1, 0), y: num(r.pic.y, 0, 1, 0), w: num(r.pic.w, MIN_SIDE, 1, 1), h: num(r.pic.h, MIN_SIDE, 1, 1) } : null;
+        if (picture) pic = defaultPicBox(picture);
+        applyAutoColour();
+        syncPicBox();
+        draw();
+        return true;
+      }
+      function savedRecipes() {
+        try {
+          const list = JSON.parse(localStorage.getItem(STORE));
+          return Array.isArray(list) ? list.filter((x) => x && typeof x.title === "string") : [];
+        } catch { return []; }
+      }
+      function storeRecipes(list) {
+        try { localStorage.setItem(STORE, JSON.stringify(list)); } catch { setStatus("This browser won't save recipes. Copy the link instead."); return false; }
+        listRecipes();
+        return true;
+      }
+      function listRecipes() {
+        els.recipes.replaceChildren(...savedRecipes().map((saved) => {
+          const li = document.createElement("li");
+          const use = document.createElement("button");
+          use.textContent = saved.title;
+          use.addEventListener("click", () => setStatus(applyRecipe(saved.recipe) ? `Using ${saved.title}` : "That recipe is broken"));
+          const del = document.createElement("button");
+          del.textContent = "×";
+          del.setAttribute("aria-label", `Delete recipe ${saved.title}`);
+          del.addEventListener("click", () => storeRecipes(savedRecipes().filter((x) => x.title !== saved.title)));
+          li.append(use, del);
+          return li;
+        }));
+      }
+      $("save").addEventListener("click", () => {
+        const title = els.recipeName.value.trim() || els.name.value.trim() || "Recipe";
+        if (storeRecipes([...savedRecipes().filter((x) => x.title !== title), { title, recipe: recipe() }])) setStatus(`Saved ${title}`);
+      });
+      const pack = (obj) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const unpack = (str) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0))));
+      $("share").addEventListener("click", async () => {
+        const link = `${location.origin}${location.pathname}#r=${pack(recipe())}`;
+        try {
+          await navigator.clipboard.writeText(link);
+          setStatus("Recipe link copied");
+        } catch {
+          window.history.replaceState(null, "", `#r=${pack(recipe())}`); // no hashchange, so the card stays as it is
+          setStatus("Copy the address bar to share this recipe");
+        }
+      });
+      function fromLink() {
+        const packed = location.hash.match(/^#r=([\w-]+)$/)?.[1];
+        if (!packed) return;
+        let ok = false;
+        try { ok = applyRecipe(unpack(packed)); } catch {}
+        setStatus(ok ? "Recipe loaded from the link" : "That recipe link is broken");
+      }
+      window.addEventListener("hashchange", fromLink);
 
       function exportBlob() {
         const size = parseInt(els.exp.value, 10);
@@ -575,6 +710,8 @@
       layout = structuredClone(STYLES[style]);
       syncPicBox();
       draw();
+      listRecipes();
+      fromLink();
       Promise.all([
         document.fonts?.load(`800 100px ${FONT}`),
         document.fonts?.load(`600 100px ${FONT}`),
