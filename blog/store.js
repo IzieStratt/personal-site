@@ -3,7 +3,7 @@ import { readFile, writeFile, readdir, rm, mkdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parsePost, serializePost } from './post-format.js'
+import { attachmentParts, parsePost, serializePost } from './post-format.js'
 
 export * from './post-format.js'
 
@@ -37,31 +37,23 @@ export async function savePost(p, dir = POSTS, flag = 'w') {
 
 export const deletePost = (slug, dir = POSTS) => rm(path.join(dir, `${slug}.md`))
 
-// attachment naming, shared by the local editor and cli.js
-const MEDIA = /\.(png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|mp3|ogg|wav|m4a)$/
-
-// picks the name `buf` gets: same name + same bytes -> reuse; same name, different bytes (in any of
-// `dirs`) -> keep both. names are compared ignoring case, because macOS would overwrite.
-export async function attachmentName(original, buf, dirs) {
-  const raw = path.basename(original).normalize('NFC')
-  const ext = path.extname(raw).toLowerCase().replace(/[^.a-z0-9]/g, '')
-  const stem = raw.slice(0, raw.length - path.extname(raw).length).replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'file'
+// attachment naming, shared by the local editor and cli.js. picks the name `buf` gets: same name +
+// same bytes -> reuse; same name, different bytes (in any of `dirs`, or already `taken` elsewhere) ->
+// keep both. names are compared ignoring case, because macOS would overwrite.
+export async function attachmentName(original, buf, dirs, taken = []) {
+  const { raw, stem, ext } = attachmentParts(original)
   let name = `${stem}${ext}`
+  const hashed = () => `${stem}-${createHash('sha1').update(buf).digest('hex').slice(0, 8)}${ext}`
+  if (taken.some((t) => t.toLowerCase() === name.toLowerCase())) return { raw, stem, ext, name: hashed() }
   for (const dir of dirs) {
     const found = (await readdir(dir).catch(() => [])).find((f) => f.toLowerCase() === name.toLowerCase())
     if (found && !(await readFile(path.join(dir, found))).equals(buf)) {
-      name = `${stem}-${createHash('sha1').update(buf).digest('hex').slice(0, 8)}${ext}`
+      name = hashed()
       break
     }
     if (found) name = found
   }
   return { raw, stem, ext, name }
-}
-
-export function attachmentLink(year, { raw, stem, ext, name }, alt) {
-  const href = `/cdn/blog/${year}/${encodeURIComponent(name)}`
-  const text = alt?.replace(/[[\]\n]/g, ' ').trim()
-  return { href, name, markdown: MEDIA.test(ext) ? `![${text || stem.replace(/-/g, ' ')}](${href})` : `[${text || raw}](${href})` }
 }
 
 // url -> { href, at }: every link we have already archived, so a link is only fetched once

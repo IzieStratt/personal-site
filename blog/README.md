@@ -25,13 +25,27 @@ The editor's **publish** button saves the post, commits only the blog's files (p
     node blog/cli.js preview my-post --serve
     node blog/cli.js publish my-post                                 # shows the plan; --yes does it
 
-Drafts made with the CLI, and their attachments, live in `blog/drafts/`. It's gitignored, so they stay on that machine (no backup, and the online editor can't see them) until `publish --yes`. Tests: `node --test blog/cli.test.mjs`. Agent instructions: `.claude/skills/blog-post/SKILL.md`.
+Tests: `node --test blog/cli.test.mjs` (needs wrangler; a few minutes) and `node --test src/blog/blog-drafts.test.mjs` (the online editor). Neither touches the remote database. Agent instructions: `.claude/skills/blog-post/SKILL.md`.
 
-**Drafts saved with either editor are different:** they're `draft: true` files in `blog/posts/`. They aren't built into the site, but once committed their text is readable in this public repo (the online editor commits on every save), and their uploads are served from the CDN after the next deploy.
+## Drafts
+
+Drafts and their attachments are private. They live in the `izie-blog` D1 database (tables `drafts` and `draft_files`), never in the repo, which is public. The online editor and the CLI (with your `wrangler login`) see the same ones.
+
+- Read a draft as it will look, signed in with the izie account: `https://blog.izie.top/draft/<slug>`. Anyone else gets a 404.
+- Publishing puts the post and the attachments it uses into the repo, and only then removes the draft. Attachments it doesn't use are dropped with the draft (the CLI keeps a copy in `blog/drafts/.trash/`).
+- A save never overwrites a change made somewhere else: you get a conflict instead.
+- `--offline` keeps drafts in `blog/drafts/` (gitignored, one machine, no backup). `node blog/cli.js upload <slug>` moves one to the server.
+- Limits: 25MB per attachment; about 270KB of text from the CLI.
+
+Set up the tables once (safe to rerun):
+
+    wrangler d1 execute izie-blog --remote --file blog/schema.sql
+
+Drafts saved before this (`draft: true` files in `blog/posts/`) can still be read and edited; saving one in the online editor moves it to the database. Their old text stays in the public git history, and files already in `cdn/blog` stay public.
 
 ## Online editor (blog.izie.top/admin)
 
-Sign in with a passkey, write, and publish from any browser. Saving commits the post to `main` through the GitHub API (`src/blog/blog-github.js`). The `blog-build` workflow then archives new links, rebuilds the pages, and commits them back. GitHub deploys from `main`. Moderation (approve / hide / delete comments, the comment mode) runs against the D1 database directly (`src/blog/blog-admin.js`). `src/blog/blog-passkeys.js` does the sign-in.
+Sign in with the izie account, write, and publish from any browser. Saving with **draft** ticked (the default for a new post) stores it privately (`src/blog/blog-drafts.js`). **Publish** commits the post and its attachments to `main` in one commit through the GitHub API (`src/blog/blog-github.js`); saving a published post commits straight away. The `blog-build` workflow then archives new links, rebuilds the pages, and commits them back. GitHub deploys from `main`. Moderation (approve / hide / delete comments, the comment mode) runs against the D1 database directly (`src/blog/blog-admin.js`). `src/blog/blog-passkeys.js` does the sign-in.
 
 One-time setup (the site fails closed until these exist: no passkey can be created without the setup code):
 
@@ -45,7 +59,7 @@ One-time setup (the site fails closed until these exist: no passkey can be creat
 
 Limits: a save writes one file per commit (uploads are capped at 25MB). Listing posts reads each file, so the post list works well up to a few dozen posts on the free Workers plan. Passkeys are per device; add a second device from the signed-in editor. Sessions last 12 hours.
 
-The local editor (`node blog/server.js`) still works for previewing and uses `wrangler d1` for moderation.
+The local editor (`node blog/server.js`) still works for previewing and uses `wrangler d1` for moderation. It doesn't see server drafts: its drafts are still `draft: true` files in `blog/posts/`, which become public once committed, and its publish button does commit them. Use the online editor or the CLI for anything private.
 
 ## Comments
 

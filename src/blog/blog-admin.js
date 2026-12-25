@@ -1,8 +1,10 @@
 // Online blog editor + comment moderation for blog.izie.top (routed from worker.js).
-// Sign-in is the izie account only (account.izie.top). Writes go to the repo through the GitHub API (blog-github.js);
-// the blog-build workflow builds the pages and archives links after each push. Moderation reads D1 directly.
+// Sign-in is the izie account only (account.izie.top). Drafts stay private in D1 (blog-drafts.js). Published posts
+// go to the repo through the GitHub API (blog-github.js); the blog-build workflow builds the pages and archives links
+// after each push. Moderation reads D1 directly.
 import { ORIGIN, endSession } from './blog-passkeys.js'
 import { deleteFile, fileSha, gitBlobSha, listDir, putFile, readText } from './blog-github.js'
+import { createDraft, deleteDraft, draftFile, draftPage, freeSlug, getDraft, listDrafts, publishDraft, saveDraftFile, updateDraft } from './blog-drafts.js'
 import { currentAccount, endAccountSession, isIzie } from '../account/account.js'
 import { COMMENT_SETTINGS, parsePost, serializePost, slugify, tagSlug } from '../../blog/post-format.js'
 
@@ -53,56 +55,128 @@ async function listPostFiles(env) {
   return Promise.all(files.map(async (f) => ({ sha: f.sha, post: parsePost(f.name.slice(0, -3), (await readText(env, f.path)) ?? '') })))
 }
 
+const fail = (status, message) => json({ error: message }, status)
+const elsewhere = 'this draft changed somewhere else (another tab, or the command line). copy your text, reload, and apply it again.'
+
 async function handlePosts(request, env, parts, url) {
   const slug = parts[0]
   if (!slug && request.method === 'GET') {
-    const list = await listPostFiles(env)
-    return json(list.map(({ post: { body, ...p } }) => p).sort((a, b) => b.date.localeCompare(a.date)))
+    const [files, drafts] = await Promise.all([listPostFiles(env), listDrafts(env)])
+    const server = drafts.map((r) => ({ ...parsePost(r.slug, r.text), draft: true, server: true }))
+    // a server draft stands in for an older draft file in the repo
+    const repo = files.map((f) => f.post).filter((p) => !(p.draft && server.some((s) => s.slug === p.slug)))
+    return json([...server, ...repo].map(({ body, ...p }) => p).sort((a, b) => b.date.localeCompare(a.date)))
   }
   if (!SLUG.test(slug || '')) return json({ error: 'bad slug' }, 400)
+  const path = `${POSTS_DIR}/${slug}.md`
+  const row = slug === 'new' ? null : await getDraft(env, slug)
 
   if (request.method === 'GET') {
-    const text = await readText(env, `${POSTS_DIR}/${slug}.md`)
+    if (row) return json({ ...parsePost(slug, row.text), draft: true, server: true, rev: row.rev })
+    const text = await readText(env, path)
     if (text === null) return json({ error: 'not found' }, 404)
     return json(parsePost(slug, text))
   }
 
   if (request.method === 'DELETE') {
-    const sha = await fileSha(env, `${POSTS_DIR}/${slug}.md`)
+    if (row) {
+      // if it replaced a draft file in the repo, that's the same post, so it goes too
+      if (row.base && await fileSha(env, path) === row.base) await deleteFile(env, path, `blog: remove ${slug}`, row.base)
+      await deleteDraft(env, slug)
+      return json({ ok: true })
+    }
+    const sha = await fileSha(env, path)
     if (!sha) return json({ error: 'not found' }, 404)
-    const commit = await deleteFile(env, `${POSTS_DIR}/${slug}.md`, `blog: remove ${slug}`, sha)
+    const commit = await deleteFile(env, path, `blog: remove ${slug}`, sha)
     return json({ ok: true, commit: commit.slice(0, 7) })
   }
 
-  if (request.method === 'PUT') {
-    const data = await readJson(request)
-    if (!data.title?.trim()) return json({ error: 'needs a title' }, 400)
-    let finalSlug = slug
-    const existing = await listPostFiles(env)
-    if (slug === 'new') {
-      const taken = new Set(existing.map((e) => e.post.slug))
-      const base = slugify(data.title)
-      finalSlug = base
-      for (let n = 2; taken.has(finalSlug); n++) finalSlug = `${base}-${n}`
+  if (request.method !== 'PUT') return json({ error: 'method not allowed' }, 405)
+  const data = await readJson(request)
+  if (!data.title?.trim()) return fail(400, 'needs a title')
+  // the editor sends the rev it loaded; a draft that changed or went since then is not overwritten
+  if (row ? data.rev !== row.rev : data.rev) return fail(409, elsewhere)
+  const make = (finalSlug, old) => ({
+    slug: finalSlug,
+    title: data.title.trim(),
+    date: data.date || new Date().toISOString().slice(0, 16),
+    tags: [...new Set(String(data.tags || '').split(',').map(tagSlug).filter(Boolean))],
+    draft: !!data.draft,
+    comments: COMMENT_SETTINGS.includes(data.comments) ? data.comments : '',
+    // the editor has no description field, so keep the one already there
+    description: data.description ?? old?.description ?? '',
+    body: data.body || '',
+  })
+
+  if (row) {
+    const post = make(slug, parsePost(slug, row.text))
+    // saved privately first, so nothing is lost if publishing fails
+    const rev = await updateDraft(env, slug, serializePost({ ...post, draft: true }), row.rev)
+    if (!rev) return fail(409, elsewhere)
+    if (post.draft) return json({ slug, draft: true, server: true, rev })
+    try {
+      return json(await publishDraft(env, { ...row, rev }, post))
+    } catch (e) {
+      return json({ error: `not published, your draft is saved: ${e.message}`, rev, server: true }, e.status || 502)
     }
-    const post = {
-      slug: finalSlug,
-      title: data.title.trim(),
-      date: data.date || new Date().toISOString().slice(0, 16),
-      tags: [...new Set(String(data.tags || '').split(',').map(tagSlug).filter(Boolean))],
-      draft: !!data.draft,
-      comments: COMMENT_SETTINGS.includes(data.comments) ? data.comments : '',
-      body: data.body || '',
-    }
-    const old = existing.find((e) => e.post.slug === finalSlug)
-    // the editor has no description field, so keep the one already in the file
-    post.description = data.description ?? old?.post.description ?? ''
-    const sha = old?.sha
-    const commit = await putFile(env, `${POSTS_DIR}/${finalSlug}.md`, new TextEncoder().encode(serializePost(post)), `blog: ${post.title}`, sha)
-    // links are archived and the pages rebuilt by the blog-build workflow, which runs on this commit
-    return json({ slug: finalSlug, commit: commit.slice(0, 7), archived: { made: [], failed: [] }, queued: true })
   }
-  return json({ error: 'method not allowed' }, 405)
+
+  // a new draft: private from the first save, without asking GitHub anything
+  if (slug === 'new' && data.draft) {
+    const base = slugify(data.title)
+    for (let n = 1; n < 50; n++) {
+      const finalSlug = await freeSlug(env, url, n > 1 ? `${base}-${n}` : base)
+      const rev = finalSlug && await createDraft(env, finalSlug, serializePost(make(finalSlug)))
+      if (rev) return json({ slug: finalSlug, draft: true, server: true, rev })
+    }
+    return fail(409, 'too many posts with that title')
+  }
+
+  const existing = await listPostFiles(env)
+  let finalSlug = slug
+  if (slug === 'new') {
+    const taken = new Set([...existing.map((e) => e.post.slug), ...(await listDrafts(env)).map((r) => r.slug)])
+    const base = slugify(data.title)
+    finalSlug = base
+    for (let n = 2; taken.has(finalSlug); n++) finalSlug = `${base}-${n}`
+  }
+  const old = existing.find((e) => e.post.slug === finalSlug)
+  const post = make(finalSlug, old?.post)
+  // saving as a draft something that isn't published goes to D1, not the public repo. (ticking draft on a
+  // published post still commits it, which takes it off the site; its text is public already)
+  if (post.draft && (!old || old.post.draft)) {
+    const rev = await createDraft(env, finalSlug, serializePost(post), old?.sha ?? null)
+    if (!rev) return fail(409, elsewhere)
+    return json({ slug: finalSlug, draft: true, server: true, rev })
+  }
+  const commit = await putFile(env, `${POSTS_DIR}/${finalSlug}.md`, new TextEncoder().encode(serializePost(post)), `blog: ${post.title}`, old?.sha)
+  // links are archived and the pages rebuilt by the blog-build workflow, which runs on this commit
+  return json({ slug: finalSlug, draft: post.draft, commit: commit.slice(0, 7), archived: { made: [], failed: [] }, queued: true })
+}
+
+// ---- private drafts: the rendered page and attachments. anyone but the owner gets the same 404 as a
+// page that doesn't exist, so nothing says which drafts there are
+const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' } })
+
+async function handleDraftPage(request, env, slug) {
+  if (!['GET', 'HEAD'].includes(request.method) || !SLUG.test(slug)) return notFound()
+  let text = (await getDraft(env, slug))?.text
+  if (!text) {
+    // drafts saved in the repo before drafts were private
+    text = await readText(env, `${POSTS_DIR}/${slug}.md`)
+    if (!text || !parsePost(slug, text).draft) return notFound()
+  }
+  return draftPage(env, parsePost(slug, text))
+}
+
+async function handleDraftFiles(request, env, parts, url) {
+  const [slug, files, ...name] = parts
+  if (!SLUG.test(slug || '') || files !== 'files') return notFound()
+  if (request.method === 'GET' || request.method === 'HEAD') return await draftFile(env, request, slug, name.join('/')) ?? notFound()
+  if (request.method !== 'POST' || name.length) return notFound()
+  if (!sameOrigin(request)) return json({ error: 'bad origin' }, 403)
+  if (!await getDraft(env, slug)) return fail(404, 'save the draft first')
+  return json(await saveDraftFile(env, url, slug, url.searchParams.get('name') || 'file', await readBody(request, MAX_UPLOAD)))
 }
 
 // ---- uploads (images/files for posts, into website/public/cdn/blog/<year>)
@@ -192,7 +266,18 @@ export async function handleBlogAdmin(request, env, url) {
     }
   }
 
-  const [, , head, ...rest] = p.split('/')
+  const [, first, head, ...rest] = p.split('/')
+  if (first === 'draft' || (first === 'api' && head === 'drafts')) {
+    if (!(await signedIn(request, env))) return notFound()
+    try {
+      if (first === 'api') return await handleDraftFiles(request, env, rest, url)
+      let slug = ''
+      try { slug = decodeURIComponent(head || '') } catch {}
+      return rest.join('') ? notFound() : await handleDraftPage(request, env, slug)
+    } catch (e) {
+      return json({ error: e.message || 'failed' }, e.status || 500)
+    }
+  }
   if (!PROTECTED.includes(head)) return json({ error: 'not found' }, 404)
   if (!(await signedIn(request, env))) return json({ error: 'sign in with the izie account first' }, 401)
   if (request.method !== 'GET' && !sameOrigin(request)) return json({ error: 'bad origin' }, 403)
@@ -213,4 +298,5 @@ export async function handleBlogAdmin(request, env, url) {
 }
 
 export const BLOG_ADMIN_PATHS = (pathname) => pathname === '/admin' || pathname.startsWith('/admin/') || pathname.startsWith('/api/auth/')
+  || pathname.startsWith('/draft/') || pathname.startsWith('/api/drafts/')
   || PROTECTED.some((h) => pathname === `/api/${h}` || pathname.startsWith(`/api/${h}/`))

@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id)
-const state = { slug: new URLSearchParams(location.search).get('post') || 'new' }
+// server: a private draft (rev says which version we have). published: the post is on the site.
+const state = { slug: new URLSearchParams(location.search).get('post') || 'new', server: false, rev: undefined, published: false }
 
 async function api(method, url, body, raw) {
   const res = await fetch(url, {
@@ -9,7 +10,7 @@ async function api(method, url, body, raw) {
   })
   const data = await res.json().catch(() => ({}))
   if (res.status === 401) showSignin('your sign-in ran out. sign in again.')
-  if (!res.ok) throw new Error(data.error || res.statusText)
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { rev: data.rev })
   return data
 }
 
@@ -46,17 +47,26 @@ function status(msg, bad) {
   el.replaceChildren(typeof msg === 'string' ? document.createTextNode(msg) : msg)
 }
 
+function viewLink(isDraft) {
+  $('delete').hidden = state.slug === 'new'
+  $('view').hidden = state.slug === 'new'
+  $('view').href = isDraft ? `/draft/${state.slug}` : `/post/${state.slug}/`
+  $('view').textContent = isDraft ? 'view draft' : 'view post'
+}
+
 function fill(p) {
   state.slug = p.slug || 'new'
+  state.server = !!p.server
+  state.rev = p.rev
+  state.published = !!p.slug && !p.draft
   $('title').value = p.title || ''
   $('tags').value = (p.tags || []).join(', ')
   $('date').value = (p.date || nowLocal()).slice(0, 16)
   $('body').value = p.body || ''
-  $('draft').checked = !!p.draft
+  // new posts start as drafts, so nothing is public until you press publish
+  $('draft').checked = !p.slug || !!p.draft
   document.querySelector(`#post-comments input[value="${p.comments || ''}"]`).checked = true
-  $('delete').hidden = state.slug === 'new'
-  $('view').hidden = state.slug === 'new'
-  $('view').href = `/post/${state.slug}/`
+  viewLink(!!p.draft)
 }
 
 async function loadList() {
@@ -76,24 +86,35 @@ async function loadList() {
   }))
 }
 
-async function save(e) {
+// one save at a time: a second one would carry the old rev and look like a conflict
+let saving = null
+function save(e) {
   e?.preventDefault()
+  saving ??= doSave().finally(() => (saving = null))
+  return saving
+}
+
+async function doSave() {
   $('save').disabled = true
-  status('saving and committing...')
+  const draft = $('draft').checked
+  status('saving...')
   try {
     const r = await api('PUT', `/api/posts/${state.slug}`, {
       title: $('title').value, tags: $('tags').value, date: $('date').value,
-      draft: $('draft').checked, comments: document.querySelector('#post-comments input:checked').value, body: $('body').value,
+      draft, comments: document.querySelector('#post-comments input:checked').value, body: $('body').value, rev: state.rev,
     })
     if (state.slug === 'new') history.replaceState(null, '', `?post=${r.slug}`)
     state.slug = r.slug
-    $('delete').hidden = false
-    $('view').hidden = false
-    $('view').href = `/post/${r.slug}/`
-    status(`saved as commit ${r.commit}. the site rebuilds in a few minutes, and new links get archived then.`)
+    state.server = !!r.server
+    state.rev = r.rev
+    state.published = !draft
+    viewLink(draft)
+    status(r.server ? 'draft saved privately. only you can see it.'
+      : `saved as commit ${r.commit}. the site rebuilds in a few minutes, and new links get archived then.${r.warning ? ` ${r.warning}` : ''}`)
     loadList()
     return true
   } catch (err) {
+    if (err.rev) state.rev = err.rev
     status(err.message, true)
     return false
   } finally {
@@ -103,10 +124,16 @@ async function save(e) {
 
 async function attach(files) {
   const ta = $('body')
+  // files for a draft are kept private with it, so it has to be saved (and have a title) first
+  if (!state.server && !state.published && $('draft').checked) {
+    if (!$('title').value.trim()) return status('give the post a title first, so the draft and its files can be saved privately', true)
+    if (!await save()) return
+  }
+  const to = state.server ? `/api/drafts/${state.slug}/files` : '/api/upload'
   for (const file of files) {
     status(`uploading ${file.name}...`)
     try {
-      const r = await api('POST', `/api/upload?name=${encodeURIComponent(file.name)}`, file, true)
+      const r = await api('POST', `${to}?name=${encodeURIComponent(file.name)}`, file, true)
       const at = ta.selectionEnd ?? ta.value.length
       const text = `${at && ta.value[at - 1] !== '\n' ? '\n\n' : ''}${r.markdown}\n\n`
       ta.setRangeText(text, at, at, 'end')
@@ -136,8 +163,12 @@ $('publish').addEventListener('click', async () => {
   if (!confirm(`publish "${$('title').value.trim()}" to ${branch || 'main'}?${live}`)) return
   $('publish').disabled = true
   try {
-    // saving commits the post; GitHub then deploys it and the blog-build workflow builds the pages
-    await save()
+    await saving
+    // saving with draft off commits the post (and a draft's attachments); GitHub then deploys it
+    // and the blog-build workflow builds the pages
+    const was = $('draft').checked
+    $('draft').checked = false
+    if (!await save()) $('draft').checked = was
   } catch (err) {
     status(err.message, true)
   } finally {
@@ -145,7 +176,8 @@ $('publish').addEventListener('click', async () => {
   }
 })
 $('delete').addEventListener('click', async () => {
-  if (!confirm(`delete "${$('title').value}"? (the md file only; attached files and archives stay in /cdn)`)) return
+  const what = state.server ? 'the draft and its attached files are removed' : 'the md file only; attached files and archives stay in /cdn'
+  if (!confirm(`delete "${$('title').value}"? (${what})`)) return
   await api('DELETE', `/api/posts/${state.slug}`)
   location.href = '/admin/'
 })

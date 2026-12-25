@@ -1,27 +1,12 @@
 // Local-only moderation (node blog/server.js) through `wrangler d1 execute` with your own login. The online
 // editor uses src/blog/blog-admin.js instead. Env for testing against a local database:
 //   COMMENTS_LOCAL=<persist dir>  COMMENTS_WRANGLER_CONFIG=<wrangler.jsonc>  COMMENTS_DB=<name>
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { REPO } from './store.js'
-
-const run = promisify(execFile)
-const DB = process.env.COMMENTS_DB || 'izie-blog'
-const LOCAL = process.env.COMMENTS_LOCAL
-const CONFIG = process.env.COMMENTS_WRANGLER_CONFIG
+import { d1 } from './d1.js'
 
 export const MODES = ['review', 'open', 'off']
 export const STATUSES = ['pending', 'approved', 'hidden']
 
-async function sql(command) {
-  const args = ['d1', 'execute', DB, ...(LOCAL ? ['--local', '--persist-to', LOCAL] : ['--remote']), ...(CONFIG ? ['-c', CONFIG] : []), '--json', '--command', command]
-  try {
-    const { stdout } = await run('wrangler', args, { cwd: REPO, maxBuffer: 16 << 20 })
-    return JSON.parse(stdout)[0].results
-  } catch (e) {
-    throw new Error(`wrangler d1 failed: ${(e.stderr || e.message).toString().trim().split('\n').slice(-3).join(' ')}`)
-  }
-}
+const sql = async (command) => (await d1(command))[0].results
 
 const int = (n) => {
   if (!Number.isSafeInteger(Number(n))) throw Object.assign(new Error('bad id'), { status: 400 })

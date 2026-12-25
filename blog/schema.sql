@@ -36,3 +36,21 @@ CREATE TABLE IF NOT EXISTS challenges (
   purpose    TEXT    NOT NULL,                       -- register | login
   expires    INTEGER NOT NULL
 );
+
+-- private blog drafts (online editor and blog/cli.js). Drafts live only here until they're published;
+-- never in the repo, which is public.
+CREATE TABLE IF NOT EXISTS drafts (
+  slug       TEXT PRIMARY KEY,
+  text       TEXT NOT NULL,                          -- the post file: front matter + markdown
+  updated    TEXT NOT NULL,                          -- ISO 8601 UTC
+  rev        TEXT NOT NULL,                          -- changes on every save, so two editors can't overwrite each other
+  base       TEXT                                    -- git blob id of the blog/posts file this draft replaces, or NULL
+);
+-- their attachments, split into parts (a D1 row and SQL statement are both size limited)
+CREATE TABLE IF NOT EXISTS draft_files (
+  slug TEXT    NOT NULL,
+  name TEXT    NOT NULL,                             -- <year>/<filename>, as under website/public/cdn/blog
+  part INTEGER NOT NULL,
+  data BLOB    NOT NULL,
+  PRIMARY KEY (slug, name, part)
+);

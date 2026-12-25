@@ -9,9 +9,12 @@ Use `node blog/cli.js`, from the root of the personal-site repo. `node blog/cli.
 
 ## rules
 
-- **Posts start as drafts.** `new` always makes one, in `blog/drafts/` (gitignored, this machine only, not backed up).
+- **Posts start as drafts.** `new` always makes one. It's private, stored on the server (the D1 database, through the owner's `wrangler login`), and shared with the online editor. The owner can read it at `https://blog.izie.top/draft/<slug>`.
+- **`show` a draft right before rewriting it.** The owner may be editing it online. On a `conflict` error, `show` again, redo your change on the new text, and save; never paste your old copy over theirs.
+- If it says you're not logged in, tell the owner to run `wrangler login`. Only use `--offline` (local drafts in `blog/drafts/`, not backed up) if they agree; `upload <slug>` moves one to the server later.
 - **Never run `publish`, `unpublish` or `delete` with `--yes` unless the owner explicitly said to, for that post.** "Write a post about X" is not permission to publish it. Run it without `--yes`, show the owner the plan, and wait.
-- The repo is public and pushing `main` deploys. Don't `git add` anything under `blog/drafts/`, don't copy draft text or draft files into `blog/posts/` or `website/public/`, and don't put draft contents in commit messages.
+- The repo is public and pushing `main` deploys. Don't `git add` anything under `blog/drafts/`, don't copy draft text or draft files into `blog/posts/` or `website/public/`, and don't put draft contents in commit messages. Don't use the local editor (`blog/server.js`) for private drafts.
+- Don't query or change the `drafts` tables with `wrangler` yourself.
 - Write in the owner's words. Don't invent facts, opinions or experiences for them.
 - Don't use `--force` or `--allow-branch` without being asked.
 
@@ -21,7 +24,7 @@ Use `node blog/cli.js`, from the root of the personal-site repo. `node blog/cli.
     node blog/cli.js new --title "My post" --tags rust,web --description "one line" --file /path/to/draft.md
     node blog/cli.js attach my-post /path/to/shot.png --alt "the settings screen"    # paste the printed markdown into the body
     node blog/cli.js show my-post
-    node blog/cli.js edit my-post --file /path/to/draft.md                           # replaces the body, keeps the other fields
+    node blog/cli.js edit my-post --file /path/to/draft.md                           # replaces the body, keeps the other fields (show first)
     node blog/cli.js check my-post
     node blog/cli.js preview my-post --serve                                         # run in the background, give the owner the URL, stop it after
     node blog/cli.js publish my-post                                                 # dry run (exit code 2), changes nothing

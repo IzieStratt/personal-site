@@ -1,6 +1,7 @@
 // Command line tool for the blog, for people and coding agents:  node blog/cli.js help
 //
-// Drafts made here live in blog/drafts/ (gitignored), attachments included, so nothing about them
+// Drafts live privately on the server (the D1 database, see drafts-remote.js), shared with the online
+// editor. With --offline they live in blog/drafts/ (gitignored) instead. Either way nothing about them
 // reaches the public repo or the site until `publish --yes` moves them into blog/posts and the cdn.
 import http from 'node:http'
 import { constants } from 'node:fs'
@@ -8,11 +9,13 @@ import { copyFile, mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile 
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { build } from './build.js'
+import { createDraft, deleteDraft, getDraft, listDrafts, listFiles, readDraftFile, updateDraft, writeDraftFile, MAX_FILE } from './drafts-remote.js'
 import { commitAndPush, git, pending } from './git.js'
+import { attachmentsIn, decode, linksIn, localPath } from './links.js'
 import { render } from './markdown.js'
 import {
   CDN, COMMENT_SETTINGS, DRAFTS, POSTS, PUBLIC, REPO, SITE, attachmentLink, attachmentName, deletePost, frontMatter,
-  getPost, listPosts, savePost, serializePost, slugify, tagSlug,
+  getPost, listPosts, parsePost, savePost, serializePost, slugify, tagSlug,
 } from './store.js'
 
 // post dates have no zone and CI builds in UTC, so build the same way here (otherwise feed.xml churns)
@@ -22,13 +25,18 @@ const HELP = `blog cli: write, preview and publish posts on blog.izie.top
 
   node blog/cli.js <command> [options]        add --json to any command for machine-readable output
 
-Posts start as DRAFTS. Drafts and their attachments are kept in blog/drafts/, which git ignores, so
-they are not in the public repo or on the site. Nothing is committed or pushed except by publish,
-unpublish and delete with --yes. Get the owner's explicit OK before using --yes.
+Posts start as DRAFTS. Drafts and their attachments are private: they're stored in the izie-blog D1
+database (reached with your wrangler login), where the online editor sees them too, and the owner can
+read one at https://blog.izie.top/draft/<slug>. They are not in the public repo or on the site.
+Nothing is committed or pushed except by publish, unpublish and delete with --yes. Get the owner's
+explicit OK before using --yes.
+
+  --offline   don't talk to the server: drafts live in blog/drafts/ (gitignored, this machine only).
+              Move one to the server later with: upload <slug>
 
 commands
-  list [--drafts|--published]     every post: slug, status, date, tags, title
-  show <slug>                     one post: front matter and body
+  list [--drafts|--published]     every post: slug, status, where it is, date, tags, title
+  show <slug>                     one post: front matter and body (and remembers which version you read)
   new --title T --file F          create a draft (alias: draft). F is a markdown file, or - for stdin.
       [--tags a,b] [--description D] [--date 2026-01-31T12:00] [--comments on|locked|off] [--slug s]
       F may start with front matter (title, tags, description, date, comments); options win over it,
@@ -36,17 +44,21 @@ commands
   edit <slug> [--file F] [--title T] [--tags a,b] [--description D] [--date d] [--comments c]
       changes only what you pass. --file replaces the body (plus any front matter keys it has).
       --tags "" or --description "" clears; --comments default follows the blog-wide setting.
+      On a server draft, --file needs you to have read it (show) since it last changed, or it
+      stops with a conflict. --rev R (from show --json) says which version your text is based on.
   attach <slug> <files...> [--alt "what the picture shows"]
-      copies files to where the post will serve them from and prints the markdown to paste into the
-      body. It does not edit the body. Repeat --alt once per file, in order.
+      stores files with the post and prints the markdown to paste into the body. It does not edit
+      the body. Repeat --alt once per file, in order. 25MB per file.
   check <slug>                    missing images and files, missing alt text, broken local links
   preview <slug> [--serve] [--port N]
       builds the post as it would look, into blog/drafts/.preview/. --serve also serves it on
       127.0.0.1, prints the URL and keeps running until killed (run it in the background).
-  publish <slug> [--yes]          without --yes: only prints what would happen. With it: moves the
-      draft and the attachments it uses into place, builds, commits the blog's files and pushes
-      (GitHub deploys main). On a published post it sends your edits. --force ignores check errors.
-  unpublish <slug> [--yes]        takes a post off the site and makes it a local draft again.
+  upload <slug>                   move a local (--offline) draft and its attachments to the server
+  publish <slug> [--yes]          without --yes: only prints what would happen. With it: puts the
+      post and the attachments it uses into place, builds, commits the blog's files and pushes
+      (GitHub deploys main), then removes the server draft. On a published post it sends your
+      edits. --force ignores check errors.
+  unpublish <slug> [--yes]        takes a post off the site and makes it a draft again.
       (What was pushed stays readable in the public git history.)
   delete <slug> [--yes]           removes a draft or post. A copy goes to blog/drafts/.trash/.
   help
@@ -70,50 +82,54 @@ function checkSlug(slug) {
   return slug
 }
 const tryGet = (slug, dir) => getPost(slug, dir).catch((e) => { if (e.code === 'ENOENT') return null; throw e })
+const draftUrl = (slug) => `https://blog.izie.top/draft/${encodeURIComponent(slug)}`
+const fromRow = (row) => ({ ...parsePost(row.slug, row.text), draft: true })
+const blobId = (file) => git('hash-object', rel(file))
+// a server draft that is already in the repo as a post: a publish whose last step didn't happen
+const samePost = (draft, post) => serializePost({ ...draft, draft: false }) === serializePost(post)
 
-// { post, dir, local, draft }: local means it only exists in blog/drafts
-async function find(slug) {
+const conflict = (slug) => fail(`conflict: "${slug}" changed on the server (online editor or another machine) since you read it. Nothing was saved. Run: node blog/cli.js show ${slug}, apply your changes to that text, and edit again.`, { conflict: true })
+
+// { post, where: 'server' | 'local' | 'repo', draft, row, leftover }
+async function find(slug, opts) {
   checkSlug(slug)
-  const [local, repo] = await Promise.all([tryGet(slug, DRAFTS), tryGet(slug, POSTS)])
-  if (local && repo) {
-    fail(`"${slug}" exists both as a local draft (${rel(path.join(DRAFTS, `${slug}.md`))}) and in ${rel(POSTS)} (made with the editor?). Rename one of the two files.`)
+  const [local, repo, row] = await Promise.all([tryGet(slug, DRAFTS), tryGet(slug, POSTS), opts.offline ? null : getDraft(slug)])
+  if (local && (repo || row)) {
+    fail(`"${slug}" is both a local draft (${rel(path.join(DRAFTS, `${slug}.md`))}) and ${row ? 'a server draft' : `in ${rel(POSTS)}`}. Rename the local file${row ? ', or use --offline to work on it' : ''}.`)
   }
-  if (local) return { post: { ...local, draft: true }, dir: DRAFTS, local: true, draft: true }
-  if (repo) return { post: repo, dir: POSTS, local: false, draft: repo.draft }
+  if (row) {
+    const post = fromRow(row)
+    if (repo && !repo.draft) {
+      if (samePost(post, repo)) return { post: repo, where: 'repo', draft: false, leftover: row }
+      fail(`"${slug}" is both a published post and a different server draft. Open the draft in the online editor and delete it, or move its text into the post.`)
+    }
+    // the server draft replaces an editor draft in blog/posts, as long as that file hasn't moved on
+    if (repo && row.base !== await blobId(path.join(POSTS, `${slug}.md`))) {
+      fail(`"${slug}" has a server draft and a different draft in ${rel(POSTS)}. Is this checkout up to date (git pull)?`)
+    }
+    return { post, where: 'server', draft: true, row }
+  }
+  if (local) return { post: { ...local, draft: true }, where: 'local', draft: true }
+  if (repo) return { post: repo, where: 'repo', draft: repo.draft }
   return fail(`no post called "${slug}" (see: list)`)
 }
 
-const everyPost = async () => [
-  ...(await listPosts(DRAFTS)).map((p) => ({ ...p, draft: true, local: true })),
-  ...(await listPosts(POSTS)).map((p) => ({ ...p, local: false })),
-]
-
-const summary = ({ body, local, ...p }) => ({ ...p, status: p.draft ? 'draft' : 'published', local })
-
-// ---- links and attachments
-const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
-
-// every image/video/link in a body, read back from the rendered html so code blocks don't count
-function linksIn(body) {
-  return [...render(body).matchAll(/<(img|video|audio|a) (?:src|href)="([^"]*)"(?: alt="([^"]*)")?/g)]
-    .map(([, tag, url, alt]) => ({ tag, url: unescape(url), alt: alt === undefined ? undefined : unescape(alt) }))
+async function everyPost(opts) {
+  const server = opts.offline ? [] : (await listDrafts()).map((r) => ({ ...fromRow(r), where: 'server' }))
+  const local = (await listPosts(DRAFTS)).map((p) => ({ ...p, draft: true, where: 'local' }))
+  const repo = (await listPosts(POSTS)).map((p) => ({ ...p, where: 'repo' }))
+  const shadowed = (p) => p.where === 'repo' && p.draft && server.some((s) => s.slug === p.slug)
+  const done = (s) => s.where === 'server' && repo.some((p) => p.slug === s.slug && !p.draft && samePost(s, p))
+  return [...server, ...local, ...repo].filter((p) => !shadowed(p) && !done(p))
 }
 
-const decode = (s) => { try { return decodeURIComponent(s) } catch { return s } }
-// the path on our site a url points at, or null if it's somewhere else
-function localPath(url) {
-  const own = url.match(/^https?:\/\/blog\.izie\.top(\/.*)?$/i) ? url.replace(/^https?:\/\/[^/]+/i, '') || '/'
-    : url.match(/^https?:\/\/izie\.top\/cdn\//i) ? url.replace(/^https?:\/\/[^/]+/i, '') : url
-  if (!own.startsWith('/') || own.startsWith('//')) return null
-  return decode(own.split(/[?#]/)[0])
-}
+const summary = ({ body, ...p }) => ({ ...p, status: p.draft ? 'draft' : 'published' })
 
-// attachments a body uses, as "<year>/<name>"
-const attachmentsIn = (body) => [...new Set(linksIn(body)
-  .map((l) => localPath(l.url)?.match(/^\/cdn\/blog\/(\d{4})\/([^/]+)$/))
-  .filter(Boolean).map((m) => `${m[1]}/${m[2]}`))]
-
+// ---- files
+// local drafts keep attachments in blog/drafts/files; server drafts are downloaded into the cache
+const CACHE = path.join(DRAFTS, '.cache')
 const staged = (slug) => path.join(DRAFTS, 'files', slug)
+const cached = (slug) => path.join(CACHE, 'files', slug)
 const published = (file) => path.join(CDN, 'blog', file)
 
 async function filesUnder(dir) {
@@ -122,6 +138,30 @@ async function filesUnder(dir) {
     for (const name of await readdir(path.join(dir, year)).catch(() => [])) out.push(`${year}/${name}`)
   }
   return out
+}
+
+// names are stored as <year>/<filename>; anything else (it would be a path on this machine) is refused
+const safeName = (n) => /^\d{4}\/[\w.-]+$/.test(n) && !n.includes('/.')
+
+async function download(slug) {
+  await prepareDrafts()
+  await rm(cached(slug), { recursive: true, force: true })
+  const names = (await listFiles(slug)).map((f) => f.name).filter(safeName)
+  for (const name of names) {
+    const to = path.join(cached(slug), name)
+    await mkdir(path.dirname(to), { recursive: true })
+    await writeFile(to, await readDraftFile(slug, name))
+  }
+  return names
+}
+
+// the version of each server draft this machine last read, to catch overwriting someone else's save
+const REVS = path.join(CACHE, 'revs.json')
+const revs = async () => { try { return JSON.parse(await readFile(REVS, 'utf8')) } catch { return {} } }
+async function remember(slug, rev) {
+  await prepareDrafts()
+  await mkdir(CACHE, { recursive: true })
+  await writeFile(REVS, JSON.stringify({ ...await revs(), [slug]: rev }))
 }
 
 // like stat, but case sensitive (the server is, macOS isn't) and unable to leave root
@@ -135,7 +175,9 @@ async function onDisk(root, file) {
 }
 
 async function check(found) {
-  const { post, local } = found
+  const { post, where } = found
+  const own = where === 'server' ? (await listFiles(post.slug)).map((f) => f.name)
+    : where === 'local' ? await filesUnder(staged(post.slug)) : []
   const problems = []
   const add = (level, type, url, message) => problems.push({ level, type, url, message })
   const live = [...(await listPosts(POSTS)).filter((p) => !p.draft && p.slug !== post.slug), post]
@@ -158,7 +200,7 @@ async function check(found) {
       if (!live.some((x) => x.slug === m[1])) missing('no published post at this address')
     } else if ((m = p.match(/^\/tag\/([^/]+)\/?$/))) {
       if (!live.some((x) => x.tags.includes(m[1]))) missing('no published post has this tag')
-    } else if ((m = p.match(/^\/cdn\/blog\/(\d{4}\/[^/]+)$/)) && local && await onDisk(staged(post.slug), m[1])) {
+    } else if ((m = p.match(/^\/cdn\/blog\/(\d{4}\/[^/]+)$/)) && own.includes(m[1])) {
       continue
     } else if (p.startsWith('/cdn/') || p === '/favicon.svg') {
       if (!await onDisk(PUBLIC, p)) missing('file not found')
@@ -193,6 +235,8 @@ async function changes(opts) {
   if (set.date !== undefined && !(/^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$/.test(set.date) && !Number.isNaN(Date.parse(set.date)))) {
     fail(`bad date "${set.date}": use 2026-01-31 or 2026-01-31T12:00 (UTC)`)
   }
+  // the editor's date field needs a time
+  if (set.date?.length === 10) set.date += 'T00:00'
   if (set.comments === 'default') set.comments = ''
   if (set.comments && !COMMENT_SETTINGS.includes(set.comments)) fail(`bad comments setting: ${COMMENT_SETTINGS.join(', ')} or default`)
   if (input) set.body = input.body
@@ -210,67 +254,143 @@ async function create(opts) {
   const set = await changes(opts)
   if (!set.title) fail('needs a title (--title, or "title:" in the file\'s front matter)')
   const slug = checkSlug(opts.slug ?? slugify(set.title))
-  const taken = (await everyPost()).find((p) => p.slug.toLowerCase() === slug.toLowerCase())
+  const taken = (await everyPost(opts)).find((p) => p.slug.toLowerCase() === slug.toLowerCase())
   if (taken) fail(`"${slug}" already exists (${taken.draft ? 'draft' : 'published'}). Change it with: edit ${taken.slug}, or pick another with --slug`)
   const post = { slug, date: now(), tags: [], description: '', comments: '', body: '', ...set, draft: true }
   await prepareDrafts()
-  await savePost(post, DRAFTS, 'wx')
-  return { post: summary({ ...post, local: true }), file: rel(path.join(DRAFTS, `${slug}.md`)) }
+  if (opts.offline) {
+    await savePost(post, DRAFTS, 'wx')
+    return { post: summary({ ...post, where: 'local' }), file: rel(path.join(DRAFTS, `${slug}.md`)) }
+  }
+  const rev = await createDraft(slug, serializePost(post))
+  if (!rev) fail(`"${slug}" already exists on the server`)
+  await remember(slug, rev)
+  return { post: summary({ ...post, where: 'server' }), rev, url: draftUrl(slug) }
 }
 
 async function edit(slug, opts) {
-  const found = await find(slug)
+  const found = await find(slug, opts)
+  if (found.where === 'server') return editServer(slug, opts, found)
   const set = await changes(opts)
   if (!Object.keys(set).length) fail('nothing to change: pass --file, --title, --tags, --description, --date or --comments')
   const post = { ...found.post, ...set }
-  await savePost(post, found.dir)
+  const dir = found.where === 'local' ? DRAFTS : POSTS
+  await savePost(post, dir)
   return {
-    post: summary({ ...post, local: found.local }),
-    file: rel(path.join(found.dir, `${slug}.md`)),
+    post: summary({ ...post, where: found.where }),
+    file: rel(path.join(dir, `${slug}.md`)),
     changed: Object.keys(set),
     ...(found.draft ? {} : { note: `saved locally only; the site changes after: publish ${slug} --yes` }),
   }
 }
 
+async function editServer(slug, opts, { post: old, row }) {
+  const set = await changes(opts)
+  if (!Object.keys(set).length) fail('nothing to change: pass --file, --title, --tags, --description, --date or --comments')
+  const seen = (await revs())[slug]
+  // replacing the body is only safe if it was written from the current text
+  if (opts.file !== undefined) {
+    const base = opts.rev ?? seen
+    if (!base) fail(`read it before replacing its text: node blog/cli.js show ${slug}`)
+    if (base !== row.rev) conflict(slug)
+  } else if (opts.rev && opts.rev !== row.rev) conflict(slug)
+  const post = { ...old, ...set, draft: true }
+  const rev = await updateDraft(slug, serializePost(post), row.rev) ?? conflict(slug)
+  // a field-only edit must not count as having read text that changed elsewhere
+  if (opts.file !== undefined || seen === row.rev) await remember(slug, rev)
+  return { post: summary({ ...post, where: 'server' }), rev, changed: Object.keys(set), url: draftUrl(slug) }
+}
+
 async function attach(slug, files, opts) {
-  const { local } = await find(slug)
+  const { where } = await find(slug, opts)
   if (!files.length) fail('which files? attach <slug> <files...>')
   // read them all first, so one bad path doesn't leave half of them attached
   const inputs = await Promise.all(files.map(async (f) => ({
     from: f,
     buf: await readFile(path.resolve(f)).catch((e) => fail(`can't read ${f}: ${e.code || e.message}`)),
   })))
-  if (local) await prepareDrafts()
+  const big = inputs.find((i) => i.buf.length > MAX_FILE)
+  if (big) fail(`${big.from} is over ${MAX_FILE >> 20}MB`)
+  if (where === 'local') await prepareDrafts()
   const year = String(new Date().getUTCFullYear())
   const alts = opts.alt ?? []
+  // names other server drafts are using, so two drafts can't publish over each other
+  const server = opts.offline ? [] : await listFiles()
   const out = []
   for (const [i, { from, buf }] of inputs.entries()) {
     const pub = path.join(CDN, 'blog', year)
-    const drafts = (await readdir(path.join(DRAFTS, 'files')).catch(() => [])).map((s) => path.join(staged(s), year))
-    const file = await attachmentName(from, buf, [pub, ...drafts])
+    const local = (await readdir(path.join(DRAFTS, 'files')).catch(() => [])).map((s) => path.join(staged(s), year))
+    const taken = []
+    for (const f of server) {
+      if (!f.name.startsWith(`${year}/`)) continue
+      const same = f.slug === slug && f.size === buf.length && (await readDraftFile(slug, f.name)).equals(buf)
+      if (!same) taken.push(f.name.slice(year.length + 1))
+    }
+    const file = await attachmentName(from, buf, [pub, ...local], taken)
     // already public under this name with these bytes: nothing to copy
     const already = await onDisk(pub, file.name)
-    const dir = local ? path.join(staged(slug), year) : pub
-    if (!already) {
+    const link = attachmentLink(year, file, alts[i] ?? (alts.length === 1 ? alts[0] : undefined))
+    const name = `${year}/${file.name}`
+    let stored = rel(published(name))
+    if (!already && where === 'server') {
+      await writeDraftFile(slug, name, buf)
+      server.push({ slug, name, size: buf.length })
+      stored = `server draft ${slug}: ${name}`
+    } else if (!already) {
+      const dir = where === 'local' ? path.join(staged(slug), year) : pub
       await mkdir(dir, { recursive: true })
       await writeFile(path.join(dir, file.name), buf)
+      stored = rel(path.join(dir, file.name))
     }
-    const link = attachmentLink(year, file, alts[i] ?? (alts.length === 1 ? alts[0] : undefined))
-    out.push({ from, file: rel(path.join(already ? pub : dir, file.name)), private: local && !already, ...link })
+    out.push({ from, file: stored, private: (where === 'local' || where === 'server') && !already, ...link })
   }
   return { attached: out }
 }
 
 // ---- preview
-async function preview(slug) {
-  const { post } = await find(slug)
+async function preview(slug, opts) {
+  const { post, where } = await find(slug, opts)
   const out = path.join(DRAFTS, '.preview', slug)
   await prepareDrafts()
   await mkdir(out, { recursive: true })
+  if (where === 'server') await download(slug)
   const others = (await listPosts(POSTS)).filter((p) => p.slug !== slug)
   const posts = [...others, { ...post, draft: false }].sort((a, b) => b.date.localeCompare(a.date))
   await build({ out, posts })
-  return { out, file: path.join(out, 'post', slug, 'index.html') }
+  return { where, out, file: path.join(out, 'post', slug, 'index.html'), files: where === 'server' ? cached(slug) : staged(slug) }
+}
+
+// ---- upload a local draft to the server
+async function upload(slug) {
+  checkSlug(slug)
+  const local = await tryGet(slug, DRAFTS) ?? fail(`no local draft called "${slug}" (see: list --offline)`)
+  if (await tryGet(slug, POSTS)) fail(`there is already a "${slug}" in ${rel(POSTS)}. Rename the local draft's file first.`)
+  const content = serializePost({ ...local, draft: true })
+  const files = []
+  for (const name of await filesUnder(staged(slug))) {
+    const buf = await readFile(path.join(staged(slug), name))
+    if (!safeName(name)) fail(`can't upload a file called ${name}; rename it and update the link`)
+    if (buf.length > MAX_FILE) fail(`${name} is over ${MAX_FILE >> 20}MB`)
+    if (await exists(published(name)) && !(await readFile(published(name))).equals(buf)) fail(`a different file is already public at ${rel(published(name))}. Rename yours and update the link.`)
+    files.push({ name, buf })
+  }
+  // a half finished upload of the same text is carried on; anything else is left alone
+  let row = await getDraft(slug)
+  if (row && row.text !== content) fail(`the server already has a different draft called "${slug}". Rename the local draft's file first.`)
+  const rev = row?.rev ?? await createDraft(slug, content) ?? fail(`"${slug}" already exists on the server`)
+  for (const { name, buf } of files) {
+    await writeDraftFile(slug, name, buf)
+    if (!(await readDraftFile(slug, name)).equals(buf)) fail(`${name} didn't arrive intact; the local draft is untouched, run upload again`)
+  }
+  row = await getDraft(slug)
+  if (row?.text !== content) fail(`the server text doesn't match; the local draft is untouched`)
+  await remember(slug, rev)
+  // only now does the local copy move out of the way
+  const trash = path.join(DRAFTS, '.trash', `${slug}-uploaded-${Date.now()}`)
+  await mkdir(trash, { recursive: true })
+  await rename(path.join(DRAFTS, `${slug}.md`), path.join(trash, `${slug}.md`))
+  if (await exists(staged(slug))) await rename(staged(slug), path.join(trash, 'files'))
+  return { slug, uploaded: files.map((f) => f.name), url: draftUrl(slug), localCopyMovedTo: rel(trash) }
 }
 
 const TYPES = {
@@ -280,14 +400,14 @@ const TYPES = {
 }
 
 // the preview pages, the post's private attachments, then the real site and shared cdn
-async function serve(slug, out, port) {
+async function serve(slug, out, files, port) {
   const server = http.createServer(async (req, res) => {
     // drafts are private: only answer to our own address (no dns rebinding)
     const { port } = server.address()
     if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) { res.writeHead(403); return res.end() }
     const p = decode(new URL(req.url, 'http://x').pathname)
     const roots = [[out, p]]
-    if (p.startsWith('/cdn/blog/')) roots.push([staged(slug), p.slice('/cdn/blog/'.length)])
+    if (p.startsWith('/cdn/blog/')) roots.push([files, p.slice('/cdn/blog/'.length)])
     roots.push([SITE, p])
     if (p.startsWith('/cdn/') || p === '/favicon.svg') roots.push([PUBLIC, p])
     for (const [root, file] of roots) {
@@ -347,7 +467,7 @@ async function ship(message, exclude, apply, undo) {
     await build()
     return await commitAndPush(message, { exclude })
   } catch (e) {
-    if (e.committed) fail(`${e.message}\nThe commit is kept. Once the problem is fixed (often: git pull --rebase), push it with: git push origin HEAD`, { committed: true })
+    if (e.committed) fail(`${e.message}\nThe commit is kept. Once the problem is fixed (often: git pull --rebase), push it with: git push origin HEAD\n(for a server draft, run publish again afterwards: that removes the draft, which is kept until then)`, { committed: true })
     await undo()
     await build()
     throw e
@@ -356,21 +476,34 @@ async function ship(message, exclude, apply, undo) {
 
 const notYet = (command, slug, plan) => ({ exitCode: 2, ok: false, dryRun: true, slug, plan, next: `nothing was changed. With the owner's OK: node blog/cli.js ${command} ${slug} --yes` })
 
+// the server draft goes only after what it became is safely pushed
+async function dropServerDraft(slug, row, warnings) {
+  try {
+    if (!await deleteDraft(slug, row.rev)) warnings.push('the server draft changed while publishing, so it was kept: check it in the online editor')
+  } catch (e) {
+    warnings.push(`published, but the server draft couldn't be removed (run publish ${slug} --yes again): ${e.message}`)
+  }
+}
+
 async function publish(slug, opts) {
-  const { post, local, draft } = await find(slug)
+  const found = await find(slug, opts)
+  const { post, where, draft, row, leftover } = found
   const branch = await checkBranch(opts)
-  const problems = await check({ post, local })
+  const problems = await check(found)
   const errors = problems.filter((p) => p.level === 'error')
 
+  // attachments come from the draft's private folder into the public one
+  const from = where === 'server' ? cached(slug) : staged(slug)
   const moves = [], unused = []
-  if (local) {
+  if (where === 'local' || where === 'server') {
+    if (where === 'server') await download(slug)
     const used = attachmentsIn(post.body)
-    for (const f of await filesUnder(staged(slug))) {
-      if (!used.includes(f)) { unused.push(rel(path.join(staged(slug), f))); continue }
-      const from = path.join(staged(slug), f), to = published(f)
+    for (const f of await filesUnder(from)) {
+      if (!used.includes(f)) { unused.push(f); continue }
+      const to = published(f)
       if (await exists(to)) {
-        if (!(await readFile(to)).equals(await readFile(from))) fail(`a different file is already public at ${rel(to)}. Attach yours again (it gets a new name) and update the link.`)
-      } else moves.push({ from, to })
+        if (!(await readFile(to)).equals(await readFile(path.join(from, f)))) fail(`a different file is already public at ${rel(to)}. Attach yours again (it gets a new name) and update the link.`)
+      } else moves.push({ from: path.join(from, f), to })
     }
   }
   if (errors.length && !opts.force) fail(`not publishing, check found:\n  ${errors.map((e) => e.message).join('\n  ')}\nFix these, or pass --force.`, { problems })
@@ -378,12 +511,12 @@ async function publish(slug, opts) {
   const exclude = await heldBack(slug)
   const { files, unpushed } = await pending({ exclude })
   const warnings = problems.map((p) => p.message)
-  if (unused.length) warnings.push(`attached but not used in the body, stays private: ${unused.join(', ')}`)
+  if (unused.length) warnings.push(`attached but not used in the body, not published: ${unused.join(', ')}`)
   if (exclude.length) warnings.push(`other uncommitted drafts are left out: ${exclude.join(', ')}`)
   const plan = {
     title: post.title,
     date: post.date,
-    status: draft ? 'draft -> published' : 'published (sending edits)',
+    status: draft ? `${where === 'repo' ? '' : `${where} `}draft -> published` : 'published (sending edits)',
     url: `https://blog.izie.top/post/${slug}/`,
     branch,
     makesPublic: [
@@ -392,32 +525,43 @@ async function publish(slug, opts) {
     ],
     alsoCommits: files,
     alsoPushes: unpushed,
-    then: 'rebuild the pages, commit the blog\'s files, push',
+    then: `rebuild the pages, commit the blog's files, push${row || leftover ? ', remove the server draft' : ''}`,
     warnings,
   }
   if (!opts.yes) return notYet('publish', slug, plan)
 
   const source = path.join(POSTS, `${slug}.md`)
-  const before = local ? null : await readFile(source, 'utf8')
+  const before = await readFile(source, 'utf8').catch(() => null)
   const copied = []
   let wrote = false
   const result = await ship(`blog: ${post.title}`, exclude, async () => {
     for (const m of moves) { await copy(m.from, m.to); copied.push(m.to) }
-    await savePost({ ...post, draft: false }, POSTS, local ? 'wx' : 'w')
+    await savePost({ ...post, draft: false }, POSTS, before === null ? 'wx' : 'w')
     wrote = true
   }, async () => {
     for (const f of copied) await rm(f, { force: true })
-    if (local && wrote) await rm(source, { force: true })
-    else if (!local) await writeFile(source, before)
+    if (before !== null) await writeFile(source, before)
+    else if (wrote) await rm(source, { force: true })
   }).catch(async (e) => {
-    if (e.committed && local) await forgetDraft(slug, moves)
+    if (e.committed && where === 'local') await forgetDraft(slug, moves)
     throw e
   })
-  if (local) await forgetDraft(slug, moves)
+  if (where === 'local') await forgetDraft(slug, moves)
+  if (row || leftover) await dropServerDraft(slug, row ?? leftover, warnings)
+  if (where === 'server') {
+    // unused files would go with the draft: keep a copy
+    if (unused.length) {
+      const keep = path.join(DRAFTS, '.trash', `${slug}-unused-${Date.now()}`)
+      for (const f of unused) await copy(path.join(from, f), path.join(keep, f))
+      warnings.push(`copies of the unused files are in ${rel(keep)}`)
+    }
+    await rm(from, { recursive: true, force: true })
+    await rm(path.join(DRAFTS, '.preview', slug), { recursive: true, force: true })
+  }
   return { slug, url: plan.url, ...result, warnings }
 }
 
-// once a draft is committed, its private copy goes
+// once a local draft is committed, its private copy goes
 async function forgetDraft(slug, moves) {
   await rm(path.join(DRAFTS, `${slug}.md`), { force: true })
   for (const m of moves) await rm(m.from, { force: true })
@@ -426,11 +570,12 @@ async function forgetDraft(slug, moves) {
 }
 
 async function unpublish(slug, opts) {
-  const { post, draft } = await find(slug)
+  const { post, draft, leftover } = await find(slug, opts)
   if (draft) fail(`"${slug}" is already a draft`)
+  if (leftover) fail(`"${slug}" still has its server draft from publishing. Finish with: publish ${slug} --yes`)
   const branch = await checkBranch(opts)
   // attachments only this post uses come down with it
-  const shared = new Set((await everyPost()).filter((p) => p.slug !== slug).flatMap((p) => attachmentsIn(p.body)))
+  const shared = new Set((await everyPost(opts)).filter((p) => p.slug !== slug).flatMap((p) => attachmentsIn(p.body)))
   const files = []
   for (const f of attachmentsIn(post.body)) if (!shared.has(f) && await exists(published(f))) files.push(f)
   const exclude = await heldBack(slug)
@@ -439,7 +584,7 @@ async function unpublish(slug, opts) {
   const plan = {
     title: post.title, branch,
     removes: [rel(path.join(POSTS, `${slug}.md`)), ...files.map((f) => rel(published(f)))],
-    becomes: rel(path.join(DRAFTS, `${slug}.md`)),
+    becomes: opts.offline ? rel(path.join(DRAFTS, `${slug}.md`)) : `server draft ${slug}`,
     alsoCommits: now.files, alsoPushes: now.unpushed,
     then: 'rebuild the pages, commit the blog\'s files, push',
     warnings,
@@ -448,60 +593,83 @@ async function unpublish(slug, opts) {
 
   const source = path.join(POSTS, `${slug}.md`)
   const before = await readFile(source, 'utf8')
+  const content = serializePost({ ...post, draft: true })
   await prepareDrafts()
   const kept = []
+  let rev = null
   const result = await ship(`blog: unpublish ${slug}`, exclude, async () => {
-    for (const f of files) {
-      const to = path.join(staged(slug), f)
-      if (!await exists(to)) await copy(published(f), to)
-      kept.push(f)
+    // the private copy is complete before anything public is removed
+    if (opts.offline) {
+      for (const f of files) {
+        const to = path.join(staged(slug), f)
+        if (!await exists(to)) await copy(published(f), to)
+        kept.push(f)
+      }
+      await savePost({ ...post, draft: true }, DRAFTS, 'wx')
+    } else {
+      rev = await createDraft(slug, content) ?? fail(`the server already has a draft called "${slug}"`)
+      for (const f of files) await writeDraftFile(slug, f, await readFile(published(f)))
+      kept.push(...files)
     }
-    await savePost({ ...post, draft: true }, DRAFTS, 'wx')
     await deletePost(slug)
     for (const f of kept) await rm(published(f))
   }, async () => {
-    for (const f of kept) if (!await exists(published(f))) await copy(path.join(staged(slug), f), published(f))
+    for (const f of kept) {
+      if (await exists(published(f))) continue
+      if (opts.offline) await copy(path.join(staged(slug), f), published(f))
+      else await writeFile(published(f), await readDraftFile(slug, f))
+    }
     await writeFile(source, before)
-    await rm(path.join(DRAFTS, `${slug}.md`), { force: true })
-    for (const f of kept) await rm(path.join(staged(slug), f), { force: true })
-    await dropEmpty(slug)
+    if (rev) await deleteDraft(slug, rev)
+    else if (opts.offline) {
+      await rm(path.join(DRAFTS, `${slug}.md`), { force: true })
+      for (const f of kept) await rm(path.join(staged(slug), f), { force: true })
+      await dropEmpty(slug)
+    }
   })
-  return { slug, draft: plan.becomes, ...result, warnings }
+  if (rev) await remember(slug, rev)
+  return { slug, draft: plan.becomes, ...(rev ? { url: draftUrl(slug) } : {}), ...result, warnings }
 }
 
 async function remove(slug, opts) {
-  const { post, dir, local, draft } = await find(slug)
-  const source = path.join(dir, `${slug}.md`)
-  // only a file git already has needs a commit; anything else just goes
-  const committed = !local && await git('cat-file', '-e', `HEAD:${rel(source)}`).then(() => true, () => false)
-  const branch = committed ? await checkBranch(opts) : null
+  const { post, where, draft, row, leftover } = await find(slug, opts)
   const trash = path.join(DRAFTS, '.trash', `${slug}-${Date.now()}`)
+  const source = path.join(where === 'local' ? DRAFTS : POSTS, `${slug}.md`)
+  // only a file git already has needs a commit; anything else just goes
+  const committed = where === 'repo' && await git('cat-file', '-e', `HEAD:${rel(source)}`).then(() => true, () => false)
+  const branch = committed ? await checkBranch(opts) : null
   const exclude = committed ? await heldBack(slug) : []
   const now = committed ? await pending({ exclude }) : null
-  const kept = local ? [] : attachmentsIn(post.body).map((f) => rel(published(f)))
+  const kept = where === 'repo' ? attachmentsIn(post.body).map((f) => rel(published(f))) : []
+  const warnings = kept.length ? [`attachments stay where they are: ${kept.join(', ')}`] : []
+  if (row?.base) warnings.push(`only the server draft goes; the older copy in ${rel(POSTS)} stays (delete again to remove it)`)
   const plan = {
     title: post.title, status: draft ? 'draft' : 'published',
-    removes: [rel(source), ...(local && await exists(staged(slug)) ? [rel(staged(slug))] : [])],
+    removes: where === 'server' ? [`server draft ${slug}`] : [rel(source), ...(where === 'local' && await exists(staged(slug)) ? [rel(staged(slug))] : [])],
     copyKeptIn: rel(trash),
-    ...(committed ? { branch, then: 'rebuild the pages, commit the blog\'s files, push', alsoCommits: now.files, alsoPushes: now.unpushed } : { then: 'local only, no commit' }),
-    warnings: kept.length ? [`attachments stay where they are: ${kept.join(', ')}`] : [],
+    ...(committed ? { branch, then: 'rebuild the pages, commit the blog\'s files, push', alsoCommits: now.files, alsoPushes: now.unpushed } : { then: where === 'server' ? 'no commit' : 'local only, no commit' }),
+    warnings,
   }
   if (!opts.yes) return notYet('delete', slug, plan)
 
   await prepareDrafts()
   await mkdir(trash, { recursive: true })
-  const before = serializePost(post)
-  const raw = await readFile(source, 'utf8').catch(() => before)
+  const raw = where === 'server' ? row.text : await readFile(source, 'utf8')
   await writeFile(path.join(trash, `${slug}.md`), raw)
   let result = {}
-  if (committed) result = await ship(`blog: remove ${slug}`, exclude, () => deletePost(slug), () => writeFile(source, raw))
+  if (where === 'server') {
+    await download(slug)
+    if (await exists(cached(slug))) await rename(cached(slug), path.join(trash, 'files'))
+    if (!await deleteDraft(slug, row.rev)) conflict(slug)
+  } else if (committed) result = await ship(`blog: remove ${slug}`, exclude, () => deletePost(slug), () => writeFile(source, raw))
   else {
     await rm(source)
-    if (local && await exists(staged(slug))) await rename(staged(slug), path.join(trash, 'files'))
-    if (!local) await build()
+    if (where === 'local' && await exists(staged(slug))) await rename(staged(slug), path.join(trash, 'files'))
+    if (where === 'repo') await build()
   }
+  if (leftover) await dropServerDraft(slug, leftover, warnings)
   await rm(path.join(DRAFTS, '.preview', slug), { recursive: true, force: true })
-  return { slug, deleted: true, copy: rel(trash), ...result, warnings: plan.warnings }
+  return { slug, deleted: true, copy: rel(trash), ...result, warnings }
 }
 
 // ---- command line
@@ -511,13 +679,16 @@ const OPTIONS = {
   date: { type: 'string' }, comments: { type: 'string' }, slug: { type: 'string' }, alt: { type: 'string', multiple: true },
   drafts: { type: 'boolean' }, published: { type: 'boolean' }, serve: { type: 'boolean' }, port: { type: 'string' },
   yes: { type: 'boolean' }, force: { type: 'boolean' }, 'allow-branch': { type: 'boolean' },
+  offline: { type: 'boolean' }, rev: { type: 'string' },
 }
 const WRITE = ['file', ...FIELDS]
 const ALLOWED = {
-  help: [], list: ['drafts', 'published'], show: [], new: [...WRITE, 'slug'], draft: [...WRITE, 'slug'], edit: WRITE,
-  attach: ['alt'], check: [], preview: ['serve', 'port'], publish: ['yes', 'force', 'allow-branch'],
+  help: [], list: ['drafts', 'published'], show: [], new: [...WRITE, 'slug'], draft: [...WRITE, 'slug'], edit: [...WRITE, 'rev'],
+  attach: ['alt'], check: [], preview: ['serve', 'port'], upload: [], publish: ['yes', 'force', 'allow-branch'],
   unpublish: ['yes', 'allow-branch'], delete: ['yes', 'allow-branch'],
 }
+// these can also work with local drafts only
+for (const [command, list] of Object.entries(ALLOWED)) if (!['help', 'upload'].includes(command)) list.push('offline')
 
 async function run(command, [slug, ...rest], opts) {
   if (command !== 'attach' && rest.length) fail(`unexpected argument: ${rest[0]}`)
@@ -525,18 +696,22 @@ async function run(command, [slug, ...rest], opts) {
   switch (command) {
     case 'help': return { help: HELP }
     case 'list': {
-      const posts = (await everyPost()).map(summary).sort((a, b) => b.date.localeCompare(a.date))
+      const posts = (await everyPost(opts)).map(summary).sort((a, b) => b.date.localeCompare(a.date))
       return { posts: posts.filter((p) => (!opts.drafts || p.draft) && (!opts.published || !p.draft)) }
     }
     case 'show': {
-      const { post, dir, local } = await find(slug)
-      return { post: { ...summary({ ...post, local }), body: post.body }, file: rel(path.join(dir, `${slug}.md`)) }
+      const { post, where, row } = await find(slug, opts)
+      if (row) await remember(slug, row.rev)
+      return {
+        post: { ...summary({ ...post, where }), body: post.body },
+        ...(row ? { rev: row.rev, url: draftUrl(slug) } : { file: rel(path.join(where === 'local' ? DRAFTS : POSTS, `${slug}.md`)) }),
+      }
     }
     case 'new': case 'draft': return create(opts)
     case 'edit': return edit(slug, opts)
     case 'attach': return attach(slug, rest, opts)
     case 'check': {
-      const found = await find(slug)
+      const found = await find(slug, opts)
       const problems = await check(found)
       const ok = !problems.some((p) => p.level === 'error')
       return { ok, exitCode: ok ? 0 : 1, slug, problems }
@@ -544,10 +719,12 @@ async function run(command, [slug, ...rest], opts) {
     case 'preview': {
       const port = Number(opts.port ?? 0)
       if (!Number.isInteger(port) || port < 0 || port > 65535) fail('bad --port')
-      const { out, file } = await preview(slug)
-      if (!opts.serve) return { slug, file, note: `styles and images need a server: node blog/cli.js preview ${slug} --serve` }
-      return { slug, file, url: await serve(slug, out, port) }
+      const { where, out, file, files } = await preview(slug, opts)
+      const online = where === 'server' ? { online: draftUrl(slug) } : {}
+      if (!opts.serve) return { slug, file, ...online, note: `styles and images need a server: node blog/cli.js preview ${slug} --serve` }
+      return { slug, file, ...online, url: await serve(slug, out, files, port) }
     }
+    case 'upload': return upload(slug)
     case 'publish': return publish(slug, opts)
     case 'unpublish': return unpublish(slug, opts)
     case 'delete': return remove(slug, opts)
@@ -559,12 +736,12 @@ function print(command, r) {
   if (r.help) return console.log(r.help)
   if (command === 'list') {
     if (!r.posts.length) return console.log('no posts')
-    for (const p of r.posts) console.log(`${p.status.padEnd(9)}  ${p.date.padEnd(16)}  ${p.slug}  "${p.title}"${p.tags.length ? `  [${p.tags.join(', ')}]` : ''}`)
+    for (const p of r.posts) console.log(`${p.status.padEnd(9)}  ${p.where.padEnd(6)}  ${p.date.padEnd(16)}  ${p.slug}  "${p.title}"${p.tags.length ? `  [${p.tags.join(', ')}]` : ''}`)
     return
   }
   if (command === 'show') {
     const { body, ...p } = r.post
-    console.log(`# ${p.status}: ${r.file}`)
+    console.log(`# ${p.status}: ${r.file ?? `server, rev ${r.rev}, ${r.url}`}`)
     return process.stdout.write(serializePost({ ...p, body }))
   }
   if (command === 'attach') {
@@ -601,7 +778,7 @@ try {
   else print(command, result)
   process.exitCode = exitCode
 } catch (e) {
-  if (json) console.log(JSON.stringify({ ok: false, error: e.message, problems: e.problems }))
+  if (json) console.log(JSON.stringify({ ok: false, error: e.message, conflict: e.conflict, problems: e.problems }))
   else console.error(`error: ${e.message}`)
   process.exitCode = 1
 }

@@ -20,8 +20,8 @@ async function gh(env, method, path, body) {
 const branch = (env) => env.BLOG_BRANCH || 'main'
 
 // directory listing -> array of { name, path, sha }, [] when the folder doesn't exist yet
-export async function listDir(env, dir) {
-  const res = await gh(env, 'GET', `/contents/${dir}?ref=${branch(env)}`)
+export async function listDir(env, dir, ref = branch(env)) {
+  const res = await gh(env, 'GET', `/contents/${dir}?ref=${ref}`)
   if (res.status === 404) return []
   if (!res.ok) throw new Error(`github listing failed (${res.status})`)
   return res.json()
@@ -35,8 +35,8 @@ export async function readText(env, path) {
   return new TextDecoder().decode(Uint8Array.from(atob(data.content.replace(/\n/g, '')), (c) => c.charCodeAt(0)))
 }
 
-export async function fileSha(env, path) {
-  const res = await gh(env, 'GET', `/contents/${path}?ref=${branch(env)}`)
+export async function fileSha(env, path, ref = branch(env)) {
+  const res = await gh(env, 'GET', `/contents/${path}?ref=${ref}`)
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`github lookup failed (${res.status})`)
   return (await res.json()).sha
@@ -64,6 +64,32 @@ export async function deleteFile(env, path, message, sha) {
   const res = await gh(env, 'DELETE', `/contents/${path}`, { message, sha, branch: branch(env) })
   if (!res.ok) throw new Error(`github delete failed (${res.status})`)
   return (await res.json()).commit.sha
+}
+
+// several files in one commit (the contents API can only do one each). `prepare(head)` checks things as
+// of that commit and returns [{ path, bytes }]; it runs again if the branch moved in the meantime.
+export async function commitFiles(env, message, prepare) {
+  const call = async (method, path, body) => {
+    const res = await gh(env, method, path, body)
+    if (!res.ok) throw new Error(`github commit failed (${res.status} on ${path.split('/').slice(0, 3).join('/')})`)
+    return res.json()
+  }
+  for (let attempt = 0; ; attempt++) {
+    const head = (await call('GET', `/git/ref/heads/${branch(env)}`)).object.sha
+    const files = await prepare(head)
+    if (!files.length) return head
+    const base = (await call('GET', `/git/commits/${head}`)).tree.sha
+    const tree = []
+    for (const f of files) {
+      const blob = await call('POST', '/git/blobs', { content: toBase64(f.bytes), encoding: 'base64' })
+      tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha })
+    }
+    const made = await call('POST', '/git/trees', { base_tree: base, tree })
+    const commit = await call('POST', '/git/commits', { message, tree: made.sha, parents: [head] })
+    const res = await gh(env, 'PATCH', `/git/refs/heads/${branch(env)}`, { sha: commit.sha, force: false })
+    if (res.ok) return commit.sha
+    if (res.status !== 422 || attempt >= 2) throw new Error(`github commit failed (${res.status} moving the branch)`)
+  }
 }
 
 // git's blob id: sha1("blob <len>\0" + bytes). Tells "same file again" apart from "different file, same name".

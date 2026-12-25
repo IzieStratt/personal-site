@@ -17,6 +17,23 @@ export function frontMatter(text) {
   return { meta, body: (m ? m[2] : text).replace(/^\n+/, '') }
 }
 
+// cleans an uploaded file's name into the parts attachment names are made of
+export function attachmentParts(original) {
+  const raw = (original.split(/[\\/]/).pop() || 'file').normalize('NFC')
+  const dot = raw.lastIndexOf('.') > 0 ? raw.slice(raw.lastIndexOf('.')) : ''
+  const ext = dot.toLowerCase().replace(/[^.a-z0-9]/g, '')
+  const stem = raw.slice(0, raw.length - dot.length).replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'file'
+  return { raw, stem, ext }
+}
+
+export const MEDIA_EXT = /\.(png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|mp3|ogg|wav|m4a)$/
+
+export function attachmentLink(year, { raw, stem, ext, name }, alt) {
+  const href = `/cdn/blog/${year}/${encodeURIComponent(name)}`
+  const text = alt?.replace(/[[\]\n]/g, ' ').trim()
+  return { href, name, markdown: MEDIA_EXT.test(ext) ? `![${text || stem.replace(/-/g, ' ')}](${href})` : `[${text || raw}](${href})` }
+}
+
 export function parsePost(slug, text) {
   const { meta, body } = frontMatter(text)
   return {

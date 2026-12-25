@@ -11,6 +11,7 @@ on:
       - 'blog/posts/**'
       - 'website/public/cdn/blog/**'
       - 'blog/build.js'
+      - 'blog/page.js'
       - 'blog/archive.js'
       - 'blog/ci-build.js'
       - 'blog/markdown.js'
