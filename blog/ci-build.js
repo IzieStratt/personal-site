@@ -8,6 +8,7 @@ import { ARCHIVES, listPosts, readArchives, writeArchives } from './store.js'
 
 const archives = await readArchives()
 for (const post of await listPosts()) {
+  if (post.draft) continue // snapshots are public; a draft's links wait until it's published
   for (const url of externalLinks(post.body)) {
     if (archives[url]) continue
     try {

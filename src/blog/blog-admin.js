@@ -94,7 +94,10 @@ async function handlePosts(request, env, parts, url) {
       comments: COMMENT_SETTINGS.includes(data.comments) ? data.comments : '',
       body: data.body || '',
     }
-    const sha = existing.find((e) => e.post.slug === finalSlug)?.sha
+    const old = existing.find((e) => e.post.slug === finalSlug)
+    // the editor has no description field, so keep the one already in the file
+    post.description = data.description ?? old?.post.description ?? ''
+    const sha = old?.sha
     const commit = await putFile(env, `${POSTS_DIR}/${finalSlug}.md`, new TextEncoder().encode(serializePost(post)), `blog: ${post.title}`, sha)
     // links are archived and the pages rebuilt by the blog-build workflow, which runs on this commit
     return json({ slug: finalSlug, commit: commit.slice(0, 7), archived: { made: [], failed: [] }, queued: true })

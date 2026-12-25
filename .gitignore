@@ -8,6 +8,9 @@ NOTES-hmojis.md
 # these read tokens out of sibling repos' .env files and hardcode channel ids.
 scripts/local/
 blog/TODO.md
+
+# blog/cli.js drafts and their attachments: this repo is public, so they stay on this machine until published
+blog/drafts/
 __pycache__/
 
 # secrets — never commit

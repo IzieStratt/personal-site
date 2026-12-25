@@ -4,15 +4,15 @@
 import http from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFile, writeFile, mkdir, stat, readdir } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { archiveUrl } from './archive.js'
 import { build } from './build.js'
 import { getMode, listComments, removeComment, setMode, setStatus } from './comments-admin.js'
+import { commitAndPush, git } from './git.js'
 import { externalLinks } from './markdown.js'
-import { ARCHIVES, ARCHIVE_INDEX, CDN, COMMENT_SETTINGS, PUBLIC, REPO, SITE, deletePost, getPost, listPosts, readArchives, savePost, slugify, tagSlug, writeArchives } from './store.js'
+import { ARCHIVES, CDN, COMMENT_SETTINGS, PUBLIC, REPO, SITE, attachmentLink, attachmentName, deletePost, getPost, listPosts, readArchives, savePost, slugify, tagSlug, writeArchives } from './store.js'
 
 const PORT = Number(process.env.PORT) || 4747
 const ADMIN = path.join(REPO, 'website/public/__admin/blog') // the editor UI is shared with the online version
@@ -73,49 +73,23 @@ async function archiveLinks(body, refresh) {
 }
 
 async function uploadFile(req, url) {
-  const raw = path.basename(url.searchParams.get('name') || 'file').normalize('NFC')
-  const ext = path.extname(raw).toLowerCase().replace(/[^.a-z0-9]/g, '')
-  const stem = raw.slice(0, raw.length - path.extname(raw).length).replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'file'
   const buf = await readBody(req, MAX_UPLOAD)
-  const hash = createHash('sha1').update(buf).digest('hex').slice(0, 8)
-  const dir = path.join(CDN, 'blog', String(new Date().getFullYear()))
+  const year = String(new Date().getFullYear())
+  const dir = path.join(CDN, 'blog', year)
   await mkdir(dir, { recursive: true })
-  // same name + same bytes -> reuse; same name, different bytes -> keep both
-  let name = `${stem}${ext}`
-  const existing = await readdir(dir)
-  if (existing.includes(name) && !(await readFile(path.join(dir, name))).equals(buf)) name = `${stem}-${hash}${ext}`
-  await writeFile(path.join(dir, name), buf)
-  const href = `/cdn/blog/${path.basename(dir)}/${encodeURIComponent(name)}`
-  const media = /\.(png|jpe?g|gif|webp|svg|avif|mp4|webm|mov|mp3|ogg|wav|m4a)$/.test(ext)
-  return { href, name, markdown: media ? `![${stem.replace(/-/g, ' ')}](${href})` : `[${raw}](${href})` }
+  const file = await attachmentName(url.searchParams.get('name') || 'file', buf, [dir])
+  await writeFile(path.join(dir, file.name), buf)
+  return attachmentLink(year, file)
 }
 
-// publishing = a git commit of the blog's files, then a push (GitHub deploys it). Only blog paths are
-// touched, so anything else you have lying around uncommitted stays exactly as it is.
-const git = (...args) => promisify(execFile)('git', args, { cwd: REPO, maxBuffer: 8 << 20 }).then((r) => r.stdout.trim())
-const BLOG_PATHS = ['blog/posts', path.relative(REPO, SITE), path.relative(REPO, path.join(CDN, 'blog')), path.relative(REPO, ARCHIVES), path.relative(REPO, ARCHIVE_INDEX)]
+// publishing = a git commit of the blog's files, then a push (see git.js)
 let publishing = false
 
 async function publish(title) {
   if (publishing) throw Object.assign(new Error('already publishing'), { status: 409 })
   publishing = true
   try {
-    const exists = []
-    for (const p of BLOG_PATHS) if (await stat(path.join(REPO, p)).then(() => true, () => false)) exists.push(p)
-    // a path that was deleted is still worth staging, so also ask git about it
-    await git('add', '-A', '--', ...exists)
-    const changed = await git('status', '--porcelain', '--', ...exists)
-    if (changed) await git('commit', '-m', `blog: ${title || 'update'}`, '--', ...exists)
-    const branch = await git('branch', '--show-current')
-    // a commit from an earlier failed push is still waiting; push it too
-    const waiting = Number(await git('rev-list', '--count', '@{u}..HEAD').catch(() => '1'))
-    if (!changed && !waiting) return { nothing: true, branch }
-    try {
-      await git('push', 'origin', 'HEAD')
-    } catch (e) {
-      throw new Error(`committed, but the push failed: ${String(e.stderr || e.message).trim().split('\n').slice(-2).join(' ')}`)
-    }
-    return { pushed: true, branch, commit: await git('rev-parse', '--short', 'HEAD') }
+    return await commitAndPush(`blog: ${title || 'update'}`)
   } finally {
     publishing = false
   }
@@ -179,10 +153,13 @@ async function api(req, res, url) {
       tags: [...new Set(String(data.tags || '').split(',').map(tagSlug).filter(Boolean))],
       draft: !!data.draft,
       comments: COMMENT_SETTINGS.includes(data.comments) ? data.comments : '',
+      // the editor has no description field, so keep the one already in the file
+      description: data.description ?? (await getPost(finalSlug).catch(() => null))?.description ?? '',
       body: data.body || '',
     }
     await savePost(post)
-    const archived = await archiveLinks(post.body, !!data.refresh)
+    // snapshots are public files, so a draft's links wait until it isn't one
+    const archived = post.draft ? { made: [], failed: [] } : await archiveLinks(post.body, !!data.refresh)
     await build()
     return send(res, 200, { slug: finalSlug, archived })
   }

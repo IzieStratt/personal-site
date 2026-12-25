@@ -8,7 +8,7 @@ Posts live in `blog/posts/*.md` and build into `website/public/__subdomains/blog
 The editor's **publish** button saves the post, commits only the blog's files (posts, built pages, attachments, archives) with the message `blog: <post title>`, and pushes the current branch. GitHub deploys from `main`. Anything else you have uncommitted is left alone. If a push fails, the commit is kept and the next publish pushes it.
 
 - Attached images/files go to `website/public/cdn/blog/<year>/`.
-- Every external link is snapshotted to `website/public/cdn/archives/websites/<site>_<yyyymmdd-hhmmss>/` the first time a post is saved with it
+- Every external link is snapshotted to `website/public/cdn/archives/websites/<site>_<yyyymmdd-hhmmss>/` the first time a post that isn't a draft is saved with it
   (index in `blog/archives.json`), and shown with a superscript "archive" link. Tick "re-archive links" to take a fresh snapshot.
 - X links can't be mirrored, because x.com renders in JavaScript. `blog/x.js` is our own small reader instead: no login and no third-party service, just the public endpoints X's embeds use (the same ones yt-dlp reads).
   - `x.com/<user>/status/<id>`: archived as one card with its text, photos, mp4 video, quoted post and avatar. The raw response is kept as `tweet.json`.
@@ -17,6 +17,17 @@ The editor's **publish** button saves the post, commits only the blog's files (p
   - Deleted, suspended or private posts and accounts fail with X's message and get retried on the next build.
 - Nutshell: `[:text](#Heading)` or `[:text](https://site/page#Heading)`. The script is self-hosted at `cdn/nutshell/nutshell.js`.
 - In a post, `#` is rendered as an h2 (the title is the h1).
+
+## Command line (and coding agents)
+
+    node blog/cli.js help                                            # every command; --json on all of them
+    node blog/cli.js new --title "My post" --tags a,b --file post.md # makes a draft
+    node blog/cli.js preview my-post --serve
+    node blog/cli.js publish my-post                                 # shows the plan; --yes does it
+
+Drafts made with the CLI, and their attachments, live in `blog/drafts/`. It's gitignored, so they stay on that machine (no backup, and the online editor can't see them) until `publish --yes`. Tests: `node --test blog/cli.test.mjs`. Agent instructions: `.claude/skills/blog-post/SKILL.md`.
+
+**Drafts saved with either editor are different:** they're `draft: true` files in `blog/posts/`. They aren't built into the site, but once committed their text is readable in this public repo (the online editor commits on every save), and their uploads are served from the CDN after the next deploy.
 
 ## Online editor (blog.izie.top/admin)
 

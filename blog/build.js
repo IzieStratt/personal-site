@@ -117,15 +117,16 @@ const postList = (posts) => `<ol class="posts" id="post-list">${posts.map((p) =>
         </li>`).join('')}
       </ol>`
 
-export async function build() {
+// out and posts are only changed by `cli.js preview`, which builds a draft into a private folder
+export async function build({ out = SITE, posts } = {}) {
   const archives = await readArchives()
-  const all = (await listPosts()).filter((p) => !p.draft)
+  const all = (posts ?? await listPosts()).filter((p) => !p.draft)
   const ctx = { onLink: (url) => archives[url]?.href }
 
-  await rm(path.join(SITE, 'post'), { recursive: true, force: true })
-  await rm(path.join(SITE, 'tag'), { recursive: true, force: true })
+  await rm(path.join(out, 'post'), { recursive: true, force: true })
+  await rm(path.join(out, 'tag'), { recursive: true, force: true })
   const write = async (rel, text) => {
-    const file = path.join(SITE, rel)
+    const file = path.join(out, rel)
     await mkdir(path.dirname(file), { recursive: true })
     await writeFile(file, text)
   }
@@ -154,7 +155,7 @@ export async function build() {
   for (const p of all) {
     await write(`post/${p.slug}/index.html`, page({
       title: `${p.title} - blog`,
-      head: `\n    <meta name="comments" content="${p.comments || 'default'}">${usesNutshell(p.body) ? NUTSHELL : ''}`,
+      head: `\n    <meta name="comments" content="${p.comments || 'default'}">${p.description ? `\n    <meta name="description" content="${esc(p.description)}">` : ''}${usesNutshell(p.body) ? NUTSHELL : ''}`,
       body: `      <article>
         <h1>${esc(p.title)}</h1>
         <p class="subtitle"><time datetime="${esc(p.date)}">${day(p.date)}</time></p>
@@ -166,8 +167,8 @@ ${render(p.body, ctx)}
     }))
   }
 
-  await copyFile(new URL('./comments-client.js', import.meta.url), path.join(SITE, 'comments.js'))
-  await copyFile(new URL('./filter-client.js', import.meta.url), path.join(SITE, 'filter.js'))
+  await copyFile(new URL('./comments-client.js', import.meta.url), path.join(out, 'comments.js'))
+  await copyFile(new URL('./filter-client.js', import.meta.url), path.join(out, 'filter.js'))
 
   const updated = (all[0]?.date || new Date().toISOString())
   await write('feed.xml', `<?xml version="1.0" encoding="utf-8"?>
@@ -183,7 +184,7 @@ ${all.slice(0, 30).map((p) => `  <entry>
     <link href="${ORIGIN}/post/${p.slug}/"/>
     <updated>${new Date(p.date).toISOString()}</updated>
 ${p.tags.map((t) => `    <category term="${esc(t)}"/>`).join('\n')}
-    <content type="html">${esc(render(p.body, { plainLinks: true, onLink: (u) => archives[u]?.href && ORIGIN + archives[u].href }).replace(/(src|href)="\//g, `$1="${ORIGIN}/`))}</content>
+${p.description ? `    <summary>${esc(p.description)}</summary>\n` : ''}    <content type="html">${esc(render(p.body, { plainLinks: true, onLink: (u) => archives[u]?.href && ORIGIN + archives[u].href }).replace(/(src|href)="\//g, `$1="${ORIGIN}/`))}</content>
   </entry>`).join('\n')}
 </feed>
 `)
