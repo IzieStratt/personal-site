@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -16,7 +16,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(B
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex')
 
 async function sandbox(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'blog-cli-'))
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'blog-cli-'))) // macOS: /var is a link, and build.js compares paths
   t.after(() => rm(root, { recursive: true, force: true }))
   const repo = path.join(root, 'repo'), origin = path.join(root, 'origin.git')
   const at = (p) => path.join(repo, p)
