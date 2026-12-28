@@ -97,7 +97,7 @@
       const off = root.querySelector('.comments-off')
       off.hidden = false
       off.innerHTML = me
-        ? 'comments are open to verified accounts only. <a href="https://account.izie.top/">verify a domain</a> to join in.'
+        ? 'comments are open to verified accounts only. <a href="https://account.izie.top/">verify a domain or link hack club</a> to join in.'
         : `comments are open to verified accounts only. <a href="https://account.izie.top/?next=${back}">sign in or make an account</a> to join in.`
     }
   }
