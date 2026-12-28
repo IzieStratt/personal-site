@@ -416,44 +416,47 @@ const TOGGLE_CSS = `.theme-toggle{position:absolute;top:.4rem;right:.75rem;z-ind
 function authPage(body) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>vibetime login</title><script src="/cdn/theme.js"></script><style>
-:root{color-scheme:light;--bg:#fbfaf7;--fg:#1d1b18;--muted:#6d665c;--line:#e6e1d8;--card:#fff;--accent:#c2410c;--term:#1d1b18}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#151412;--fg:#ece8e1;--muted:#a39b8f;--line:#2d2a26;--card:#1d1c19;--accent:#fb923c;--term:#121110}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#151412;--fg:#ece8e1;--muted:#a39b8f;--line:#2d2a26;--card:#1d1c19;--accent:#fb923c;--term:#121110}
-body{font:16px/1.5 system-ui,sans-serif;margin:64px 16px 40px;background:var(--bg);color:var(--fg)}
-main{max-width:600px;margin:0 auto;padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
-h1{margin:12px 0 4px;font-size:26px;line-height:1.25;overflow-wrap:anywhere}p{margin:0 0 16px}a{color:inherit}
-.badge{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;background:var(--accent);color:var(--card)}
-.tick{width:24px;height:24px}.muted{color:var(--muted);font-size:14px}
-.box{margin:0 0 16px;border:1px solid var(--line);border-radius:12px;background:var(--term);color:#ece8e1;overflow:hidden}
-.bar{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 6px 14px;border-bottom:1px solid #ffffff1f;font-size:13px;color:#a39b8f}
-.box code{display:block;padding:14px;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
-.g{display:inline-block;max-width:100%}.f{white-space:nowrap;color:#fb923c}
-#copy{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:1px solid #ffffff2e;border-radius:8px;background:transparent;color:#ece8e1;cursor:pointer}
-#copy:hover,#copy:focus-visible{background:#ffffff1a}
-.i-done,.done .i-copy{display:none}.done .i-done{display:block;color:#4ade80}
-.btn{display:inline-block;padding:8px 14px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-size:15px}
-.btn:hover,.btn:focus-visible{border-color:var(--accent)}
+@font-face{font-family:"xkcd Script";src:url("/cdn/fonts/xkcd-script-latin.woff2") format("woff2");font-display:swap}
+:root{color-scheme:light;--bg:#fffdf7;--fg:#222;--code-bg:#eee9dc;--code-fg:#594733;--link:#0000ee}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}
+body{margin:0;background:var(--bg);color:var(--fg);font:1.25rem/1.5 "xkcd Script",cursive}
+main{width:min(42rem,calc(100% - 3rem));margin:4.5rem auto 3rem}
+h1{margin:0 0 .5rem;font-size:2rem;line-height:1.25;font-weight:normal;overflow-wrap:anywhere}
+a{color:var(--link)}
+.box{position:relative;margin:1.25rem 0;padding:.9rem 3.8rem .9rem 1rem;border:2px solid var(--fg);border-radius:.75rem;background:var(--code-bg);color:var(--code-fg)}
+.box code{display:block;padding:0;background:none;color:inherit;font:.95rem/1.8 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.g{display:inline-block;max-width:100%}.f{white-space:nowrap}
+p code{padding:.08em .35em;border-radius:.35em;background:var(--code-bg);color:var(--code-fg);font:inherit}
+.pill{display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--fg);border-radius:999px;background:var(--bg);color:var(--fg);font:inherit;font-size:1.1rem;text-decoration:none;cursor:pointer}
+a.pill{color:var(--fg);padding:.3rem .9rem}
+.pill:hover,.pill:focus-visible{background:var(--fg);color:var(--bg)}
+#copy{position:absolute;top:.6rem;right:.6rem;width:2.5rem;height:2.5rem;padding:0}
+#copy.done{background:#e374d6;color:#222}
+.i-done,.done .i-copy{display:none}.done .i-done{display:block}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+p code{white-space:nowrap}
+@media(max-width:480px){.box{display:flex;flex-direction:column;padding-right:1rem}.box code{font-size:.74rem}#copy{position:static;order:1;align-self:flex-end;margin-top:.5rem}}
 ${TOGGLE_CSS}</style>
 <main>${body}</main>`
 }
 // copy and check are Slack's glyphs, from sdmp.izie.top/icons
 function tokenPage(handle, base, tok) {
-  return authPage(`<span class="badge"><svg class="tick" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M16.177 3.766a.75.75 0 0 1 1.146.968l-9.72 11.5-.06.063a.75.75 0 0 1-1.13-.121L2.633 10.7a.75.75 0 0 1 1.234-.852l3.223 4.669z"/></svg></span>
-<h1>Signed in as ${esc(handle)}</h1>
+  return authPage(`<h1>Signed in as ${esc(handle)}</h1>
 <p>Copy this and paste it where <code>vibetime init</code> is waiting in your terminal, or run it on its own.</p>
-<div class="box"><div class="bar"><span id="status" role="status">Your sign-in command</span><button type="button" id="copy" aria-label="Copy command" title="Copy"><svg class="i-copy" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M16.25 3a.75.75 0 0 1 .75.75v8.5a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 7.75 3zm0 11.5a2.25 2.25 0 0 0 2.25-2.25v-8.5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 5.5 3.75v8.5a2.25 2.25 0 0 0 2.25 2.25zM1.5 7.75v8.5a2.25 2.25 0 0 0 2.25 2.25h8.5a2.25 2.25 0 0 0 2.25-2.25V16H13v.25a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 3.75 7H4V5.5h-.25A2.25 2.25 0 0 0 1.5 7.75" clip-rule="evenodd"/></svg><svg class="i-done" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M16.177 3.766a.75.75 0 0 1 1.146.968l-9.72 11.5-.06.063a.75.75 0 0 1-1.13-.121L2.633 10.7a.75.75 0 0 1 1.234-.852l3.223 4.669z"/></svg></button></div><code id="cmd"><span class="g"><span class="f">vibetime login</span></span> <span class="g"><span class="f">-server</span> ${esc(base)}</span> <span class="g"><span class="f">-token</span> ${esc(tok)}</span></code></div>
-<p class="muted">For another computer, run the same command there. Keep it private: signing in again makes a new token and turns this one off.</p>
-<a class="btn" href="${esc(base)}/u/${esc(handle)}">Your public profile</a>
+<div class="box"><button type="button" id="copy" class="pill" aria-label="Copy command" title="Copy"><svg class="i-copy" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M16.25 3a.75.75 0 0 1 .75.75v8.5a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 7.75 3zm0 11.5a2.25 2.25 0 0 0 2.25-2.25v-8.5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 5.5 3.75v8.5a2.25 2.25 0 0 0 2.25 2.25zM1.5 7.75v8.5a2.25 2.25 0 0 0 2.25 2.25h8.5a2.25 2.25 0 0 0 2.25-2.25V16H13v.25a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 3.75 7H4V5.5h-.25A2.25 2.25 0 0 0 1.5 7.75" clip-rule="evenodd"/></svg><svg class="i-done" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M16.177 3.766a.75.75 0 0 1 1.146.968l-9.72 11.5-.06.063a.75.75 0 0 1-1.13-.121L2.633 10.7a.75.75 0 0 1 1.234-.852l3.223 4.669z"/></svg></button><span id="status" class="sr" role="status"></span><code id="cmd"><span class="g"><span class="f">vibetime login</span></span> <span class="g"><span class="f">-server</span> ${esc(base)}</span> <span class="g"><span class="f">-token</span> ${esc(tok)}</span></code></div>
+<p>For another computer, run the same command there. Keep it private: signing in again makes a new token and turns this one off.</p>
+<a class="pill" href="${esc(base)}/u/${esc(handle)}">Your public profile</a>
 <script>
 const b=document.getElementById("copy"),c=document.getElementById("cmd"),s=document.getElementById("status");let t;
 b.onclick=async()=>{try{await navigator.clipboard.writeText(c.textContent);b.classList.add("done");s.textContent="Copied"}
 catch{const r=document.createRange();r.selectNodeContents(c);getSelection().removeAllRanges();getSelection().addRange(r);s.textContent="Selected, now copy it"}
-clearTimeout(t);t=setTimeout(()=>{b.classList.remove("done");s.textContent="Your sign-in command"},2000)};
+clearTimeout(t);t=setTimeout(()=>{b.classList.remove("done");s.textContent=""},2000)};
 </script>`)
 }
 // a person is looking at this, so explain and offer a retry instead of sending JSON
 function signInFailed(base, status, message) {
-  return new Response(authPage(`<h1>Not signed in</h1><p>${esc(message)}</p><a class="btn" href="${esc(base)}/auth/login">Try again</a>`),
+  return new Response(authPage(`<h1>Not signed in</h1><p>${esc(message)}</p><a class="pill" href="${esc(base)}/auth/login">Try again</a>`),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
 }
 function profileHTML(handle) {
