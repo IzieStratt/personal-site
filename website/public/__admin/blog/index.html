@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,75 +8,83 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="preload" href="/cdn/fonts/xkcd-script-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/style.css">
+    <script src="/cdn/theme.js"></script>
     <style>
-      /* editor: the site's colours, a plain readable UI font (the script font is for the site, not for forms) */
-      :root { --line: color-mix(in srgb, var(--fg) 22%, transparent); --muted: color-mix(in srgb, var(--fg) 62%, transparent); --accent: var(--focus); --bad: #b3361f; --card: color-mix(in srgb, var(--fg) 4%, var(--bg)); }
-      body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5; }
-      main { width: min(56rem, calc(100% - 2rem)); margin: 2.5rem auto 4rem; }
-      h1 { font-size: 1.6rem; margin: 0 0 1.25rem; font-weight: 650; letter-spacing: -0.01em; }
-      h2 { font-size: 1.05rem; margin: 2.5rem 0 0.75rem; font-weight: 650; padding-top: 1.5rem; border-top: 1px solid var(--line); }
-      nav { margin: 0 0 1.5rem; }
-      nav ul { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
-      nav a, nav button { font: inherit; font-size: 0.9rem; padding: 0.3rem 0.8rem; border: 1px solid var(--line); border-radius: 999px; color: var(--fg); background: transparent; text-decoration: none; cursor: pointer; }
-      nav a:hover, nav button:hover { border-color: var(--fg); }
-      form { display: grid; gap: 1.1rem; }
-      label { display: grid; gap: 0.35rem; }
-      label > span, .hint { font-size: 0.9rem; color: var(--muted); }
-      .hint { margin: 0; }
+      /* the editor wears the blog's clothes: same font, palette, pills and cards (/style.css). only the form bits live here */
+      main { width: min(46rem, calc(100% - 3rem)); }
+      nav { margin-bottom: 2rem; }
+      nav ul { align-items: stretch; }
+      h1 { margin: 0 0 1.2rem; }
+      h2 { margin: 3rem 0 0.9rem; padding-top: 1.5rem; border-top: 3px dotted var(--line); }
+      a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+      a:hover { color: var(--link-hover); }
+      nav a, nav button { display: block; height: 100%; box-sizing: border-box; padding: 0.35rem 0.8rem; border: 1px solid var(--fg); border-radius: 999px; background: transparent; color: var(--fg); font: inherit; text-decoration: none; cursor: pointer; }
+      nav a:hover, nav button:hover { background: var(--fg); color: var(--bg); }
+      form { display: grid; gap: 1rem; }
+      label { display: grid; gap: 0.25rem; }
+      label > span, .hint { font-size: 1rem; color: var(--muted); }
+      .hint { margin: 0; line-height: 1.4; }
       input[type="text"], input[type="password"], input[type="datetime-local"], textarea {
-        box-sizing: border-box; width: 100%; padding: 0.55rem 0.7rem; border: 1px solid var(--line); border-radius: 0.5rem;
-        background: var(--card); color: var(--fg); font: inherit;
+        box-sizing: border-box; width: 100%; padding: 0.45rem 0.8rem; border: 2px solid var(--fg); border-radius: 0.75rem;
+        background: var(--input-bg); color: var(--fg); font: inherit;
       }
-      input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
-      textarea { min-height: 24rem; resize: vertical; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9rem; line-height: 1.55; }
-      textarea.drop { border-style: dashed; border-color: var(--accent); }
+      #title { font-size: 1.7rem; }
+      input:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+      textarea { min-height: 28rem; resize: vertical; font-size: 1.2rem; line-height: 1.5; padding: 0.8rem 1rem; border-radius: 1.2rem; corner-shape: squircle; }
+      textarea.drop { border-style: dashed; border-color: var(--focus); }
       .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-      @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+      @media (max-width: 640px) { .row { grid-template-columns: 1fr; } textarea { min-height: 20rem; } }
       .row > label { min-width: 0; }
-      .check { display: flex; align-items: center; gap: 0.45rem; font-size: 0.95rem; }
-      .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-      button { font: inherit; font-size: 0.95rem; padding: 0.45rem 1rem; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--fg); cursor: pointer; }
-      button:hover { border-color: var(--fg); }
-      button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-      button.primary:hover { opacity: 0.88; }
+      .check { display: flex; align-items: center; gap: 0.45rem; }
+      .check input { width: 1.1rem; height: 1.1rem; accent-color: var(--fg); }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+      button { font: inherit; font-size: 1.15rem; padding: 0.25rem 1rem; border: 2px solid var(--fg); border-radius: 999px; background: transparent; color: var(--fg); cursor: pointer; transition: transform 150ms ease, background-color 150ms ease, color 150ms ease; }
+      button:hover:not(:disabled) { background: var(--fg); color: var(--bg); transform: translateY(-2px); }
+      button.primary { background: var(--fg); color: var(--bg); }
       button:disabled { opacity: 0.5; cursor: default; }
-      a { color: var(--accent); }
-      #status { min-height: 1.2em; margin: 0; font-size: 0.95rem; }
+      #delete { margin-left: auto; border-color: var(--bad); color: var(--bad); }
+      #delete:hover { background: var(--bad); color: var(--bg); }
+      .panel { display: grid; gap: 0.6rem; padding: 0.9rem 1.2rem; border-radius: 1.2rem; corner-shape: squircle; background: var(--card); }
+      .panel .hint code { background: var(--bg); }
+      details.help summary { cursor: pointer; color: var(--muted); font-size: 1rem; }
+      details.help p { margin-top: 0.5rem; }
+      #status { min-height: 1.2em; margin: 0; font-size: 1.1rem; }
       #status.bad, #comments-status.bad, #signin-status.bad { color: var(--bad); }
       fieldset.pills { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; margin: 0; padding: 0; border: 0; }
-      fieldset.pills legend { float: left; padding: 0; margin-right: 0.6rem; font-size: 0.9rem; color: var(--muted); }
+      fieldset.pills legend { float: left; padding: 0; margin-right: 0.6rem; font-size: 1rem; color: var(--muted); }
       fieldset.pills label { display: block; }
       fieldset.pills input { position: absolute; opacity: 0; pointer-events: none; }
-      fieldset.pills span { display: inline-block; padding: 0.25rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: 0.9rem; color: var(--fg); }
-      fieldset.pills input:checked + span { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-      fieldset.pills input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+      fieldset.pills span { display: inline-block; padding: 0.1rem 0.8rem; border: 1px solid var(--fg); border-radius: 999px; cursor: pointer; font-size: 1rem; color: var(--fg); }
+      fieldset.pills input:checked + span { background: var(--fg); color: var(--bg); }
+      fieldset.pills input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
       .dropdown { position: relative; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-      .dropdown > span { font-size: 0.9rem; color: var(--muted); }
+      .dropdown > span { font-size: 1rem; color: var(--muted); }
       .dd-box { position: relative; }
-      #mode { min-width: 16rem; text-align: left; padding-right: 2.2rem; position: relative; }
-      #mode::after { content: ""; position: absolute; right: 0.9rem; top: 50%; width: 0.4rem; height: 0.4rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); }
-      #mode-list { position: absolute; top: calc(100% + 0.3rem); left: 0; right: 0; margin: 0; padding: 0.3rem; list-style: none; z-index: 5; box-sizing: border-box; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--bg); outline: none; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); }
+      #mode { min-width: 16rem; text-align: left; padding-right: 2.4rem; position: relative; }
+      #mode::after { content: ""; position: absolute; right: 1rem; top: 50%; width: 0.4rem; height: 0.4rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-70%) rotate(45deg); }
+      #mode-list { position: absolute; top: calc(100% + 0.3rem); left: 0; right: 0; margin: 0; padding: 0.3rem; list-style: none; z-index: 5; box-sizing: border-box; border: 2px solid var(--fg); border-radius: 0.75rem; background: var(--bg); outline: none; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); }
       #mode-list[hidden] { display: none; }
-      #mode-list [role="option"] { padding: 0.35rem 0.6rem; border-radius: 0.4rem; cursor: pointer; white-space: nowrap; font-size: 0.95rem; }
+      #mode-list [role="option"] { padding: 0.2rem 0.6rem; border-radius: 0.5rem; cursor: pointer; white-space: nowrap; font-size: 1.1rem; }
       #mode-list [role="option"].active { background: var(--card); }
       #mode-list [role="option"][aria-selected="true"]::before { content: "• "; }
-      ol.moderation { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.7rem; }
-      ol.moderation li { padding: 0.8rem 1rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--card); }
-      ol.moderation li.pending { border-color: var(--accent); }
-      ol.moderation .meta { font-size: 0.85rem; color: var(--muted); margin: 0 0 0.35rem; }
+      ol.moderation, ol.posts { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.8rem; }
+      ol.moderation li { padding: 0.8rem 1.2rem; border: 2px solid transparent; border-radius: 1.2rem; corner-shape: squircle; background: var(--card); }
+      ol.moderation li.pending { border-color: var(--focus); }
+      ol.moderation .meta { font-size: 1rem; color: var(--muted); margin: 0 0 0.35rem; overflow-wrap: anywhere; }
       ol.moderation .body { margin: 0 0 0.6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-      ol.moderation .actions { gap: 0.4rem; }
-      ol.moderation .actions button { padding: 0.25rem 0.7rem; font-size: 0.85rem; }
-      ol.posts { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem; }
-      ol.posts li { display: flex; gap: 1rem; align-items: baseline; }
-      ol.posts time { color: var(--muted); flex: none; min-width: 6.5rem; font-size: 0.9rem; }
-      ol.posts a.draft { font-style: italic; }
+      ol.moderation .actions button { font-size: 1rem; padding: 0.1rem 0.8rem; }
+      /* the post list looks like the blog's front page; the whole card is the link */
+      ol.posts li { position: relative; padding: 0.7rem 1.2rem 0.8rem; border-radius: 1.2rem; corner-shape: squircle; background: var(--card); transition: transform 150ms ease, background-color 150ms ease; }
+      ol.posts li:hover { background: var(--card-hover); transform: translateY(-2px); }
+      ol.posts time { display: block; font-size: 1rem; opacity: 0.65; }
+      ol.posts a { color: var(--fg); text-decoration: none; font-size: 1.5rem; line-height: 1.2; }
+      ol.posts a::after { content: ""; position: absolute; inset: 0; }
+      ol.posts a.draft::before { content: "draft"; display: inline-block; margin-right: 0.5rem; padding: 0 0.6rem; border-radius: 999px; background: var(--tag-bg); color: var(--tag-fg); font-size: 1rem; vertical-align: middle; }
       #signin { max-width: 30rem; }
       #signin h2 { border: 0; padding: 0; margin: 0 0 0.5rem; }
       #signin-hint, #comments-status { margin: 0.25rem 0 0.75rem; }
       #signin .actions { margin-top: 0.75rem; }
-      #signin-status { font-size: 0.95rem; min-height: 1.2em; }
-      @media (prefers-reduced-motion: no-preference) { button, input, textarea { transition: border-color 120ms ease, opacity 120ms ease; } }
+      #signin-status { min-height: 1.2em; }
     </style>
   </head>
   <body>
@@ -89,7 +97,7 @@
           <li><button type="button" id="signout" hidden>sign out</button></li>
         </ul>
       </nav>
-      <h1>write</h1>
+      <h1 id="heading">write</h1>
 
       <section id="signin" aria-labelledby="signin-title" hidden>
         <h2 id="signin-title">sign in</h2>
@@ -109,12 +117,7 @@
           <span>post (markdown. drop or paste images and files in to attach them)</span>
           <textarea id="body"></textarea>
         </label>
-        <p class="hint">drafts and their files are private until you publish: only you can read them.</p>
-        <p class="hint">
-          links to other sites are archived to the cdn when you save, and show up as a small <sup>archive</sup> next to them.
-          for <a href="https://ncase.me/nutshell/" target="_blank" rel="noreferrer">nutshell</a>, start the link text with a colon:
-          <code>[:like this](#Some heading)</code> or <code>[:or this](https://example.com/page#Heading)</code>.
-        </p>
+        <div class="panel">
         <fieldset class="pills" id="post-comments">
           <legend>comments on this post</legend>
           <label><input type="radio" name="post-comments" value="" checked><span>blog default</span></label>
@@ -123,14 +126,24 @@
           <label><input type="radio" name="post-comments" value="off"><span>off</span></label>
         </fieldset>
         <p class="hint" id="post-comments-hint">follows the blog-wide setting below. "on" takes comments even when the blog is off (they wait for you to approve them), "locked" keeps the ones already there but takes no more, "off" hides the comment section.</p>
+        </div>
+        <details class="help">
+          <summary>drafts, link archiving and nutshell</summary>
+          <p class="hint">drafts and their files are private until you publish: only you can read them.</p>
+        <p class="hint">
+          links to other sites are archived to the cdn when you save, and show up as a small <sup>archive</sup> next to them.
+          for <a href="https://ncase.me/nutshell/" target="_blank" rel="noreferrer">nutshell</a>, start the link text with a colon:
+          <code>[:like this](#Some heading)</code> or <code>[:or this](https://example.com/page#Heading)</code>.
+        </p>
+        </details>
         <div class="actions">
           <button type="submit" class="primary" id="save">save</button>
           <button type="button" id="publish">publish</button>
           <button type="button" id="attach">attach files</button>
           <input type="file" id="file" multiple hidden>
           <label class="check"><input type="checkbox" id="draft"> draft</label>
-          <button type="button" id="delete" hidden>delete</button>
           <a id="view" hidden target="_blank">view post</a>
+          <button type="button" id="delete" hidden>delete</button>
         </div>
         <p id="status" role="status"></p>
       </form>
@@ -155,7 +168,7 @@
         <label><input type="radio" name="who" value="anyone"><span>anyone</span></label>
         <label><input type="radio" name="who" value="verified"><span>verified accounts only</span></label>
       </fieldset>
-      <p class="hint">verified = an <a href="https://account.izie.top/" target="_blank">izie account</a> with a domain proven by DNS, or one you verified by hand below. a verified domain can only ever be used by its account, whichever is picked.</p>
+      <p class="hint">verified = an <a href="https://account.izie.top/" target="_blank">izie account</a> with a proven domain or a linked Hack Club account, or one you verified by hand below. a verified domain can only ever be used by its account, whichever is picked.</p>
       <p id="comments-status" role="status" class="hint"></p>
       <ol class="moderation" id="moderation"></ol>
 
