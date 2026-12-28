@@ -199,6 +199,14 @@ const worker = {
     if (url.pathname.startsWith('/api/graphs/') || url.pathname === '/api/leaderboard') {
       return proxyCaptchasolv(request, url, ctx)
     }
+    // Slick themes are shared as extensionless links and fetched from app.slack.com, so serve the .json behind them with CORS
+    if (url.hostname === 'vs.izie.top' && /^\/slack\/themes\/slick\/[a-z0-9-]+$/.test(url.pathname)) {
+      const response = await serveSubdomain(request, env, new URL(`${url.pathname}.json`, url))
+      const headers = new Headers(response.headers)
+      headers.set('Access-Control-Allow-Origin', '*')
+      return new Response(response.body, { status: response.status, headers })
+    }
+
     const match = url.hostname.match(/^([a-z0-9-]+)\.izie\.top$/)
     const prefix = match ? `/__subdomains/${SUBDOMAIN_ALIASES[match[1]] || match[1]}` : null
     // shared root assets (fonts, buttons, favicon) are served as-is on every subdomain
