@@ -115,6 +115,13 @@ test('a callback without this browser\'s state cookie does nothing', async () =>
   assert.equal((await victim.call('GET', `hca/callback?code=c&state=${state}`)).location, `${ACCOUNT_ORIGIN}/?hca=expired`)
 })
 
+test("falls back to vibetime's app, never mixing id and secret", async () => {
+  const b = browser({ COMMENTS: d1(), VIBETIME_OAUTH_CLIENT_ID: 'vt', VIBETIME_OAUTH_CLIENT_SECRET: 's' })
+  assert.equal(new URL((await b.call('POST', 'hca/start', { intent: 'login' })).data.url).searchParams.get('client_id'), 'vt')
+  const half = browser({ COMMENTS: d1(), HCA_CLIENT_ID: 'own', VIBETIME_OAUTH_CLIENT_SECRET: 's' })
+  assert.equal((await half.call('GET', 'me')).data.hca, false)
+})
+
 test('off until the secrets are set', async () => {
   const b = browser({ COMMENTS: d1() })
   assert.equal((await b.call('GET', 'me')).data.hca, false)
