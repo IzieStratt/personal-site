@@ -32,6 +32,11 @@ async function api(method, path, body, retried = false) {
 const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0))
 const b64uEnc = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 async function reauth() {
+  // made with Hack Club and no passkey yet: confirm over there, then press the button again
+  if (me && !me.passkeys.length) {
+    await goToHackClub('reauth')
+    return new Promise(() => {}) // the page is leaving
+  }
   say('confirm it\'s you with your passkey...')
   const { challengeId, options } = await api('POST', 'reauth/options', {}, true)
   const cred = await navigator.credentials.get({
@@ -137,6 +142,38 @@ $('signup').addEventListener('submit', busy(null, async (e) => {
   await signedIn()
 }))
 
+// ---- hack club
+let hcaOn = false
+async function goToHackClub(intent) {
+  autofill?.abort()
+  say('off to hack club...')
+  const { url } = await api('POST', 'hca/start', { intent, next: next() })
+  location.href = url
+}
+$('hca-login').addEventListener('click', busy($('hca-login'), () => goToHackClub('login')))
+$('hca-connect').addEventListener('click', busy($('hca-connect'), () => goToHackClub('link')))
+$('hca-signup').addEventListener('submit', busy(null, async (e) => {
+  const f = e.target.elements
+  const { next: back } = await api('POST', 'hca/signup', { handle: f.handle.value.trim().toLowerCase(), name: f.name.value })
+  if (back) { location.href = back; return }
+  history.replaceState(null, '', '/')
+  $('hca-new').hidden = true
+  say('welcome!')
+  await load()
+}))
+
+// back from hack club: ?hca=<what happened>
+const HCA_SAYS = {
+  linked: ['hack club linked'],
+  confirmed: ["confirmed. do that again now"],
+  cancelled: ['cancelled, nothing was changed'],
+  expired: ['that took too long, try again', true],
+  taken: ['that hack club account (or this izie account) is already linked to another', true],
+  wrong: ["that's not the hack club account linked here", true],
+  passkey: ['this account signs in with its passkey only', true],
+  failed: ["hack club sign-in didn't work, try again", true],
+}
+
 // ---- signed in
 let me = null
 // message text is escaped first; then bare https links become links and line breaks stay
@@ -226,8 +263,8 @@ function render(a) {
   me = a
   $('who').innerHTML = `signed in as <strong>@${esc(a.handle)}</strong>${a.slackIds.length ? ` · slack ${a.slackIds.map(esc).join(', ')}` : ''}`
   $('verified-badge').innerHTML = a.verified
-    ? `<span class="ok">✓ verified</span>${a.manualVerified ? ' by izie' : ' by domain'}: you can comment wherever comments are limited to verified accounts.`
-    : 'not verified yet. verify a domain below so you can comment when comments are limited to verified accounts.'
+    ? `<span class="ok">✓ verified</span>${a.manualVerified ? ' by izie' : a.hcaVerified ? ' by hack club' : ' by domain'}: you can comment wherever comments are limited to verified accounts.`
+    : `not verified yet. ${hcaOn ? 'link hack club or verify a domain' : 'verify a domain'} below so you can comment when comments are limited to verified accounts.`
   $('notices').replaceChildren(...a.notices.map((n) => {
     const li = document.createElement('li')
     li.innerHTML = `<p class="meta">${linkify(n.body)}</p><p class="hint">${n.sender ? `from @${esc(n.sender)} · ` : ''}${esc(n.created.slice(0, 10))}</p><div class="actions"><button type="button">got it</button></div>`
@@ -237,7 +274,8 @@ function render(a) {
   $('profile').elements.name.value = a.name
   $('domains').replaceChildren(...a.domains.map(domainCard))
 
-  const svc = { vibetime: 'vibetime', hmojis: 'hmojis' }
+  document.querySelector('.hca-link').hidden = !hcaOn || a.links.some((l) => l.service === 'hca')
+  const svc = { vibetime: 'vibetime', hmojis: 'hmojis', hca: 'hack club' }
   $('links').replaceChildren(...a.links.map((l) => {
     const li = document.createElement('li')
     li.innerHTML = `<p class="meta"><strong>${esc(svc[l.service] || l.service)}</strong> · ${esc(l.label || l.external_id)}${l.slack_id ? ` · slack ${esc(l.slack_id)}` : ''}</p><div class="actions"><button type="button">unlink</button></div>`
@@ -249,6 +287,7 @@ function render(a) {
   $('comment-count').innerHTML = `blog: ${n ? `${n} comment${n === 1 ? '' : 's'} on ${posts} post${posts === 1 ? '' : 's'}` : 'no comments yet'} (<a href="https://blog.izie.top">blog</a>)`
 
   $('admin').hidden = !a.admin
+  $('add-passkey').textContent = a.passkeys.length ? 'add another passkey' : 'add a passkey (works without hack club)'
   $('passkeys').replaceChildren(...a.passkeys.map((k) => {
     const li = document.createElement('li')
     li.innerHTML = `<p class="meta"><strong>${esc(k.label || 'passkey')}</strong> · added ${esc(k.created.slice(0, 10))}${k.last_used ? ` · last used ${esc(k.last_used.slice(0, 10))}` : ''}</p>${a.passkeys.length > 1 ? '<div class="actions"><button type="button">remove</button></div>' : ''}`
@@ -338,7 +377,20 @@ async function load() {
       history.replaceState(null, '', '/')
     }
   }
-  const { account } = await api('GET', 'me')
+  const { account, hca } = await api('GET', 'me')
+  hcaOn = !!hca
+  document.querySelector('.hca-way').hidden = !hcaOn
+  const result = new URLSearchParams(location.search).get('hca')
+  if (result === 'new' && !account) {
+    $('hca-new').hidden = false
+    $('signed-out').hidden = true
+    $('signed-in').hidden = true
+    return
+  }
+  if (result) {
+    if (HCA_SAYS[result]) say(...HCA_SAYS[result])
+    history.replaceState(null, '', '/')
+  }
   $('signed-out').hidden = !!account
   $('signed-in').hidden = !account
   if (account) render(account)

@@ -21,7 +21,7 @@
         </ul>
       </nav>
       <h1>izie account</h1>
-      <p class="hint">one sign-in for everything on izie.top. passkeys only, no passwords.</p>
+      <p class="hint">one sign-in for everything on izie.top. passkeys or hack club, no passwords.</p>
 
       <section id="claim" hidden>
         <h2>set up your account</h2>
@@ -30,7 +30,21 @@
         <p class="hint">your device makes the passkey (face, fingerprint, pin or a security key), and it's saved by your password manager if you use one.</p>
       </section>
 
+      <section id="hca-new" hidden>
+        <h2>pick a username</h2>
+        <p class="hint">hack club said yes. this makes your izie account.</p>
+        <form id="hca-signup" novalidate>
+          <label><span>username</span><input name="handle" type="text" maxlength="24" autocomplete="username" required></label>
+          <label><span>name (shown on comments, you can change it later)</span><input name="name" type="text" maxlength="40" autocomplete="nickname"></label>
+          <div class="actions"><button type="submit">make my account</button></div>
+        </form>
+      </section>
+
       <section id="signed-out" hidden>
+        <div class="hca-way" style="margin-top: 1.5rem" hidden>
+          <div class="actions"><button type="button" id="hca-login">continue with hack club</button></div>
+          <p class="hint">signs you in, or makes an account. no domain needed. we only get your hack club ID, slack ID and whether you're verified.</p>
+        </div>
         <h2>sign in</h2>
         <form id="login-form" class="row" novalidate>
           <label><span>username (1Password and other passkey managers fill this in)</span><input name="username" type="text" autocomplete="username webauthn"></label>
@@ -72,6 +86,7 @@
           <label><span>token</span><input name="token" type="password" autocomplete="off" required></label>
           <div class="actions"><button type="submit">link</button></div>
         </form>
+        <div class="hca-link" hidden><div class="actions"><button type="button" id="hca-connect">link your hack club account</button></div></div>
         <p id="comment-count" class="hint"></p>
 
         <h2>passkeys</h2>
