@@ -48,6 +48,7 @@ function status(msg, bad) {
 }
 
 function viewLink(isDraft) {
+  $('heading').textContent = state.slug === 'new' ? 'write' : 'edit'
   $('delete').hidden = state.slug === 'new'
   $('view').hidden = state.slug === 'new'
   $('view').href = isDraft ? `/draft/${state.slug}` : `/post/${state.slug}/`

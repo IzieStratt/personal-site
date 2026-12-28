@@ -1,5 +1,5 @@
 // izie accounts: one sign-in for the whole site (account.izie.top), loosely after Hack Club's HCA.
-// - passkeys only (WebAuthn, RP ID izie.top so a passkey works on every subdomain). no passwords, ever.
+// - passkeys (WebAuthn, RP ID izie.top so a passkey works on every subdomain) or Hack Club Auth (hca.js). no passwords, ever.
 // - a session cookie scoped to .izie.top, so other parts of the site can ask currentAccount()
 // - domain verification by a DNS TXT record (with a one-click path for Cloudflare)
 // - links to the other things on the site with their own accounts (vibetime, hmojis, blog comments)
@@ -7,6 +7,7 @@
 // Tables in src/account/schema.sql (izie-blog D1, binding COMMENTS).
 import { b64uBytes, cbor, checkRpAndFlags, coseToJwk, derToRaw, fromB64u, hex, parseAuthData, parseClientData, randomB64u, sha256 } from '../blog/blog-passkeys.js'
 import { hmojiTokenInfo } from '../hmojis/hmojis.js'
+import { authorizeUrl, getCookie, hcaCookie, hcaEnabled, hcaIdentity, hcaLabel, PENDING_COOKIE, STATE_COOKIE } from './hca.js'
 
 export const ACCOUNT_RP_ID = 'izie.top'
 export const ACCOUNT_ORIGIN = 'https://account.izie.top'
@@ -276,10 +277,15 @@ export async function verifiedDomains(env, accountId) {
   return owned.filter(Boolean)
 }
 
-// verified = owns at least one domain, or izie checked them by hand
+// a linked Hack Club account that's in the Hack Club Slack or ID verified (anyone can make a bare one with an email)
+const hcaVouches = (l) => l.service === 'hca' && (!!l.slack_id || l.label === 'ID verified')
+
+// verified = owns at least one domain, has Hack Club behind them, or izie checked them by hand
 export async function isVerified(env, account) {
   if (!account) return false
-  return !!account.manual_verified || (await verifiedDomains(env, account.id)).length > 0
+  if (account.manual_verified) return true
+  const { results } = await env.COMMENTS.prepare("SELECT service, label, slack_id FROM account_links WHERE account_id = ? AND service = 'hca'").bind(account.id).all()
+  return results.some(hcaVouches) || (await verifiedDomains(env, account.id)).length > 0
 }
 
 // ---- passkey ceremonies
@@ -431,7 +437,8 @@ async function profile(env, a) {
     created: a.created,
     manualVerified: !!a.manual_verified,
     admin: isIzie(a),
-    verified: !!a.manual_verified || doms.some((d) => d.verified_at),
+    hcaVerified: links.results.some(hcaVouches),
+    verified: !!a.manual_verified || links.results.some(hcaVouches) || doms.some((d) => d.verified_at),
     passkeys: keys.results,
     domains: doms,
     links: links.results,
@@ -439,6 +446,125 @@ async function profile(env, a) {
     comments: comments.results,
     notices: notices.results,
   }
+}
+
+// ---- Hack Club Auth (hca.js). what a trip to Hack Club is for is kept here, never in the URL
+const HCA_INTENTS = ['login', 'link', 'reauth']
+const PENDING_MS = 10 * 60_000
+
+const redirect = (location, cookies = []) => {
+  const headers = new Headers({ location, 'cache-control': 'no-store' })
+  for (const c of cookies) headers.append('set-cookie', c)
+  return new Response(null, { status: 302, headers })
+}
+
+async function hcaStart(request, env, body, a) {
+  if (!hcaEnabled(env)) return fail(503, "hack club sign-in isn't set up yet")
+  const intent = String(body.intent || 'login')
+  if (!HCA_INTENTS.includes(intent)) return fail(400, 'unknown request')
+  if (intent !== 'login') {
+    if (!a) return fail(401, 'sign in first')
+    // adding a new way in is as risky as adding a passkey
+    if (intent === 'link') requireFresh(a)
+  }
+  const { id } = await newChallenge(env, 'hca', { intent, accountId: a?.id ?? null, next: safeNext(body.next) }, await ipHash(request, env))
+  return json({ url: authorizeUrl(env, id, intent === 'reauth') }, 200, { 'set-cookie': hcaCookie(STATE_COOKIE, id, CHALLENGE_MS / 1000) })
+}
+
+// only izie.top pages
+function safeNext(raw) {
+  try {
+    const u = new URL(raw)
+    if (u.protocol === 'https:' && (u.hostname === 'izie.top' || u.hostname.endsWith('.izie.top'))) return u.href
+  } catch {}
+  return null
+}
+
+// writes the link; false when that Hack Club account (or this izie account) is already taken
+async function saveHcaLink(env, accountId, who) {
+  const other = await env.COMMENTS.prepare("SELECT external_id FROM account_links WHERE service = 'hca' AND account_id = ? AND external_id != ?").bind(accountId, who.sub).first()
+  if (other) return false
+  const put = await env.COMMENTS.prepare(`INSERT INTO account_links (service, external_id, account_id, label, slack_id, created) VALUES ('hca', ?, ?, ?, ?, ?)
+    ON CONFLICT (service, external_id) DO UPDATE SET label = excluded.label, slack_id = excluded.slack_id WHERE account_links.account_id = excluded.account_id`)
+    .bind(who.sub, accountId, hcaLabel(who), who.slackId, now()).run()
+  return !!put.meta.changes
+}
+
+async function hcaCallback(request, env, url) {
+  const clear = hcaCookie(STATE_COOKIE, '', 0)
+  const back = (result) => redirect(`${ACCOUNT_ORIGIN}/?hca=${result}`, [clear])
+  try {
+    const state = url.searchParams.get('state')
+    // the state has to be the one this browser was sent off with
+    if (!hcaEnabled(env) || !state || getCookie(request, STATE_COOKIE) !== state) return back('expired')
+    const ch = await takeChallenge(env, state, 'hca')
+    if (!ch) return back('expired')
+    const code = url.searchParams.get('code')
+    if (!code) return back('cancelled')
+    const who = await hcaIdentity(env, code)
+    const { intent, accountId, next } = ch.data
+    const a = await currentAccount(request, env)
+
+    if (intent === 'link') {
+      if (!a || a.id !== accountId) return back('expired')
+      return back((await saveHcaLink(env, a.id, who)) ? 'linked' : 'taken')
+    }
+
+    const owner = await env.COMMENTS.prepare("SELECT a.id, a.handle FROM account_links l JOIN accounts a ON a.id = l.account_id WHERE l.service = 'hca' AND l.external_id = ?").bind(who.sub).first()
+    if (intent === 'reauth') {
+      if (!a || a.id !== accountId) return back('expired')
+      if (owner?.id !== a.id) return back('wrong')
+      await env.COMMENTS.prepare('UPDATE account_sessions SET auth_at = ? WHERE token_hash = ?').bind(Date.now(), await tokenHash(readCookie(request))).run()
+      return back('confirmed')
+    }
+
+    if (owner) {
+      // the admin account writes to the site's repo: it stays passkey only
+      if (isIzie(owner)) return back('passkey')
+      await saveHcaLink(env, owner.id, who) // keeps the slack id and verification status current
+      return redirect(next || `${ACCOUNT_ORIGIN}/`, [clear, await startSession(env, owner.id)])
+    }
+    // nobody has this one yet: let them pick a username
+    const { id } = await newChallenge(env, 'hcanew', { who, next })
+    await env.COMMENTS.prepare('UPDATE account_challenges SET expires = ? WHERE id = ?').bind(Date.now() + PENDING_MS, id).run()
+    return redirect(`${ACCOUNT_ORIGIN}/?hca=new`, [clear, hcaCookie(PENDING_COOKIE, id, PENDING_MS / 1000)])
+  } catch (e) {
+    console.error('hca callback', e)
+    return back('failed')
+  }
+}
+
+// the second half of making an account with Hack Club: the username
+async function hcaSignup(request, env, body) {
+  const pendingId = getCookie(request, PENDING_COOKIE) || ''
+  const row = await env.COMMENTS.prepare("SELECT data, expires FROM account_challenges WHERE id = ? AND purpose = 'hcanew'").bind(pendingId).first()
+  if (!row || row.expires < Date.now()) return fail(400, 'that took too long. press "continue with hack club" again')
+  const { who, next } = JSON.parse(row.data)
+  const handle = String(body.handle || '').trim().toLowerCase()
+  const name = cleanName(body.name) || handle
+  if (!HANDLE.test(handle)) return fail(400, 'pick a username: 2-24 letters, numbers, - or _')
+  if (reserved(handle) || reserved(name)) return fail(400, 'that name is reserved, pick another')
+  const ip = await ipHash(request, env)
+  const n = await env.COMMENTS.prepare('SELECT COUNT(*) AS n FROM accounts WHERE ip_hash = ? AND created > ?')
+    .bind(ip, new Date(Date.now() - 86400_000).toISOString()).first('n')
+  if (n >= SIGNUPS_PER_DAY) return fail(429, 'too many new accounts from here today, try tomorrow')
+  if (await env.COMMENTS.prepare('SELECT 1 FROM accounts WHERE handle = ?').bind(handle).first()) return fail(409, 'that username is taken')
+  const accountId = randomB64u(16)
+  try {
+    // one batch: if the Hack Club account got linked meanwhile, no half-made account is left behind
+    await env.COMMENTS.batch([
+      env.COMMENTS.prepare('INSERT INTO accounts (id, handle, display_name, created, ip_hash) VALUES (?, ?, ?, ?, ?)').bind(accountId, handle, name, now(), ip),
+      env.COMMENTS.prepare("INSERT INTO account_links (service, external_id, account_id, label, slack_id, created) VALUES ('hca', ?, ?, ?, ?, ?)")
+        .bind(who.sub, accountId, hcaLabel(who), who.slackId, now()),
+    ])
+  } catch {
+    return fail(409, 'that username or hack club account was just taken')
+  }
+  await takeChallenge(env, pendingId, 'hcanew')
+  const headers = new Headers({ 'cache-control': 'no-store' })
+  headers.append('set-cookie', await startSession(env, accountId))
+  headers.append('set-cookie', hcaCookie(PENDING_COOKIE, '', 0))
+  return Response.json({ ok: true, next }, { headers })
 }
 
 // ---- linking other site accounts
@@ -575,8 +701,12 @@ export async function handleAccount(request, env, url) {
       return json({ ok: true }, 200, { 'set-cookie': await startSession(env, ch.data.accountId) })
     }
 
+    if (p[0] === 'hca' && p[1] === 'callback' && m === 'GET') return await hcaCallback(request, env, url)
+    if (p[0] === 'hca' && p[1] === 'signup' && m === 'POST') return await hcaSignup(request, env, body)
+
     const a = await currentAccount(request, env)
-    if (p[0] === 'me' && m === 'GET') return json({ account: a ? await profile(env, a) : null })
+    if (p[0] === 'me' && m === 'GET') return json({ account: a ? await profile(env, a) : null, hca: hcaEnabled(env) })
+    if (p[0] === 'hca' && p[1] === 'start' && m === 'POST') return await hcaStart(request, env, body, a)
     if (!a) return fail(401, 'sign in first')
 
     if (p[0] === 'logout' && m === 'POST') return json({ ok: true }, 200, { 'set-cookie': await endAccountSession(request, env) })
@@ -679,6 +809,9 @@ export async function handleAccount(request, env, url) {
     }
     if (p[0] === 'links' && p[1] && !p[2] && m === 'POST') return await linkService(env, a, p[1], body.token)
     if (p[0] === 'links' && p[1] && p[2] && m === 'DELETE') {
+      if (p[1] === 'hca' && !(await env.COMMENTS.prepare('SELECT 1 FROM account_passkeys WHERE account_id = ?').bind(a.id).first())) {
+        return fail(400, "hack club is your only way in. add a passkey before unlinking it")
+      }
       await env.COMMENTS.prepare('DELETE FROM account_links WHERE account_id = ? AND service = ? AND external_id = ?').bind(a.id, p[1], decodeURIComponent(p[2])).run()
       return json({ ok: true })
     }
