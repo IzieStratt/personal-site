@@ -120,7 +120,7 @@ export async function handleComments(request, env, url) {
   }
   if ((await who(db)) === 'verified' && !(await isVerified(env, account))) {
     return json({ error: account
-      ? 'comments are only open to verified accounts right now. verify a domain at account.izie.top'
+      ? 'comments are only open to verified accounts right now. link hack club or verify a domain at account.izie.top'
       : 'comments are only open to verified accounts right now. sign in at account.izie.top' }, 403)
   }
 
