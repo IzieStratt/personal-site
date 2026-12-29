@@ -9,9 +9,11 @@ const artist = (type === 'track' ? q.get('artist') : q.get('name')) || ''
 const name = type === 'track' ? q.get('name') || '' : artist
 const el = document.getElementById('info')
 
-const listen = (href, label, ic) => {
+// both services always get a button: the direct link when we have one, a search for it when not
+const term = encodeURIComponent(type === 'track' ? `${artist} ${name}` : artist)
+const listen = (href, service, ic, search) => {
   const u = safeLink(href)
-  return u ? `<a class="btn" href="${esc(u)}" rel="noopener noreferrer" target="_blank">${icon(ic)} ${label}</a>` : ''
+  return `<a class="btn" href="${esc(u || search)}" rel="noopener noreferrer" target="_blank">${icon(ic)} ${u ? 'Listen' : 'Search'} on ${service}</a>`
 }
 
 const WINDOWS = [['7d', 'last 7 days'], ['30d', 'last 30 days'], ['all', 'all time']]
@@ -62,13 +64,14 @@ function tracks(s) {
 }
 
 function draw(d, s) {
-  const links = [listen(d?.spotify, 'Listen on Spotify', 'spotify'), listen(d?.apple, 'Listen on Apple Music', 'apple')].join('')
+  const links = listen(d?.spotify, 'Spotify', 'spotify', `https://open.spotify.com/search/${term}`)
+    + listen(d?.apple, 'Apple Music', 'apple', `https://music.apple.com/us/search?term=${term}`)
   const byline = type === 'track' ? `<p class="since">by <a href="../artist/?name=${encodeURIComponent(artist)}">${esc(artist)}</a></p>` : ''
   el.innerHTML = `
     <header class="profile item">
       ${art(d?.image, name, 'cover')}
       <div><h1>${esc(name)}</h1>${byline}
-        ${links ? `<div class="nav">${links}</div>` : '<p class="muted">No listening links found.</p>'}
+        <div class="nav">${links}</div>
       </div>
     </header>
     <section aria-labelledby="h-stats">
