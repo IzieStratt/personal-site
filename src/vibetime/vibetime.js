@@ -327,7 +327,7 @@ export class Vibetime extends DurableObject {
     const state = token().slice(3)
     const q = new URLSearchParams({
       response_type: 'code', client_id: o.clientId, redirect_uri: o.redirect,
-      scope: 'openid profile email slack_id verification_status', state,
+      scope: 'openid email slack_id verification_status', state, // no 'profile': we don't want anyone's name
     })
     return new Response(null, {
       status: 302,
@@ -342,20 +342,20 @@ export class Vibetime extends DurableObject {
     const o = this.oauthCfg()
     if (!o) return fail(404, 'login not configured')
     const cookie = (request.headers.get('Cookie') || '').match(/vt_state=([^;]+)/)
-    if (!cookie || cookie[1] !== url.searchParams.get('state')) return fail(400, 'bad state')
+    if (!cookie || cookie[1] !== url.searchParams.get('state')) return signInFailed(o.base, 400, 'That sign-in expired.')
     const code = url.searchParams.get('code')
-    if (!code) return fail(400, 'missing code')
+    if (!code) return signInFailed(o.base, 400, 'Sign-in was cancelled.')
     const tr = await fetch(o.token, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: o.redirect, client_id: o.clientId, client_secret: o.clientSecret }),
     })
-    if (!tr.ok) return fail(502, 'token exchange failed')
+    if (!tr.ok) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
     const tok = await tr.json()
-    if (!tok.access_token) return fail(502, 'token exchange failed')
+    if (!tok.access_token) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
     const ur = await fetch(o.userinfo, { headers: { Authorization: `Bearer ${tok.access_token}` } })
-    if (!ur.ok) return fail(502, 'userinfo failed')
+    if (!ur.ok) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
     const info = await ur.json()
-    if (!info.sub) return fail(502, 'userinfo failed')
+    if (!info.sub) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
     const apiTok = token()
     const existing = this.sql.exec('SELECT handle FROM users WHERE oauth_sub = ?', info.sub).toArray()[0]
     let handle
@@ -365,7 +365,8 @@ export class Vibetime extends DurableObject {
         await sha256hex(apiTok), info.email || null, info.slack_id || null, info.verification_status || null,
         info.ysws_eligible == null ? null : info.ysws_eligible ? 1 : 0, info.sub)
     } else {
-      handle = await this.freshHandle(info.preferred_username || info.nickname || info.name)
+      // handles are public, so never the name/nickname claims (real names); no username means user, user-2, ...
+      handle = await this.freshHandle(info.preferred_username)
       this.sql.exec('INSERT INTO users(handle, token_sha, created, oauth_sub, email, slack_id, verification_status, ysws_eligible) VALUES(?,?,?,?,?,?,?,?)',
         handle, await sha256hex(apiTok), Math.floor(this.now() / 1000), info.sub, info.email || null, info.slack_id || null,
         info.verification_status || null, info.ysws_eligible == null ? null : info.ysws_eligible ? 1 : 0)
@@ -411,17 +412,50 @@ export class Vibetime extends DurableObject {
 
 // ---- helpers (pure) live in vibetime-core.js
 const TOGGLE_CSS = `.theme-toggle{position:absolute;top:.4rem;right:.75rem;z-index:1;padding:6px;border:0;background:none;color:var(--fg);font:inherit;font-size:1rem;cursor:pointer}.theme-face{display:inline-flex;align-items:center;gap:.45rem;padding:.25rem .7rem .25rem .5rem;border:2px solid var(--fg);border-radius:.75rem;background:var(--bg);transition:transform .15s,background-color .15s,color .15s}.theme-toggle:hover .theme-face,.theme-toggle:focus-visible .theme-face{background:var(--fg);color:var(--bg);transform:translateY(-2px) rotate(-1deg)}.theme-icon{display:block;width:1.15rem;height:1.15rem;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}@media(prefers-reduced-motion:reduce){.theme-face{transition:none}.theme-toggle:hover .theme-face,.theme-toggle:focus-visible .theme-face{transform:none}}`
-function tokenPage(handle, base, tok) {
+// shared by the signed-in page and its error page
+function authPage(body) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>vibetime login</title><script src="/cdn/theme.js"></script><style>
-:root{color-scheme:light;--bg:#fbfaf7;--fg:#1d1b18;--line:#8884}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#151412;--fg:#ece8e1;--line:#ffffff30}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#151412;--fg:#ece8e1;--line:#ffffff30}
-body{font:16px/1.5 system-ui;max-width:600px;margin:40px auto;padding:0 16px;background:var(--bg);color:var(--fg)}
-a{color:inherit}${TOGGLE_CSS}</style>
-<h1>Signed in as ${esc(handle)}</h1><p>Run this on each computer you build on:</p>
-<code style="display:block;padding:12px;border:1px solid var(--line);border-radius:8px;word-break:break-all">vibetime login -server ${esc(base)} -token ${esc(tok)}</code>
-<p>Keep this token private. Signing in again issues a new token.</p><p><a href="${esc(base)}/u/${esc(handle)}">Your public profile</a></p>`
+@font-face{font-family:"xkcd Script";src:url("/cdn/fonts/xkcd-script-latin.woff2") format("woff2");font-display:swap}
+:root{color-scheme:light;--bg:#fffdf7;--fg:#222;--code-bg:#eee9dc;--code-fg:#594733;--link:#0000ee}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}
+body{margin:0;background:var(--bg);color:var(--fg);font:1.25rem/1.5 "xkcd Script",cursive}
+main{width:min(42rem,calc(100% - 3rem));margin:4.5rem auto 3rem}
+h1{margin:0 0 .5rem;font-size:2rem;line-height:1.25;font-weight:normal;overflow-wrap:anywhere}
+a{color:var(--link)}
+.box{position:relative;margin:1.25rem 0;padding:.9rem 3.8rem .9rem 1rem;border-radius:.75rem;background:var(--code-bg);color:var(--code-fg)}
+.box code{display:block;padding:0;background:none;color:inherit;font:.95rem/1.8 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.g{display:inline-block;max-width:100%}.f{white-space:nowrap}
+p code{padding:.08em .35em;border-radius:.35em;background:var(--code-bg);color:var(--code-fg);font:inherit}
+#copy{position:absolute;top:.6rem;right:.6rem;display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;padding:0;border:0;border-radius:.5rem;background:transparent;color:inherit;cursor:pointer}
+#copy:hover{background:#8883}
+#copy.done{background:#e374d6;color:#222}
+.i-done,.done .i-copy{display:none}.done .i-done{display:block}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+p code{white-space:nowrap}
+@media(max-width:480px){.box{display:flex;flex-direction:column;padding-right:1rem}.box code{font-size:.74rem}#copy{position:static;order:1;align-self:flex-end;margin:0 -.5rem -.6rem 0}}
+${TOGGLE_CSS}</style>
+<main>${body}</main>`
+}
+// copy and check are Slack's glyphs, from sdmp.izie.top/icons
+function tokenPage(handle, base, tok) {
+  return authPage(`<h1>Signed in as ${esc(handle)}</h1>
+<p>Copy this and paste it where <code>vibetime init</code> is waiting in your terminal, or run it on its own.</p>
+<div class="box"><button type="button" id="copy" aria-label="Copy command" title="Copy"><svg class="i-copy" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M16.25 3a.75.75 0 0 1 .75.75v8.5a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 7.75 3zm0 11.5a2.25 2.25 0 0 0 2.25-2.25v-8.5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 5.5 3.75v8.5a2.25 2.25 0 0 0 2.25 2.25zM1.5 7.75v8.5a2.25 2.25 0 0 0 2.25 2.25h8.5a2.25 2.25 0 0 0 2.25-2.25V16H13v.25a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 3.75 7H4V5.5h-.25A2.25 2.25 0 0 0 1.5 7.75" clip-rule="evenodd"/></svg><svg class="i-done" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M16.177 3.766a.75.75 0 0 1 1.146.968l-9.72 11.5-.06.063a.75.75 0 0 1-1.13-.121L2.633 10.7a.75.75 0 0 1 1.234-.852l3.223 4.669z"/></svg></button><span id="status" class="sr" role="status"></span><code id="cmd"><span class="g"><span class="f">vibetime login</span></span> <span class="g"><span class="f">-server</span> ${esc(base)}</span> <span class="g"><span class="f">-token</span> ${esc(tok)}</span></code></div>
+<p>For another computer, run the same command there. Keep it private: signing in again makes a new token and turns this one off.</p>
+<a href="${esc(base)}/u/${esc(handle)}">Your public profile</a>
+<script>
+const b=document.getElementById("copy"),c=document.getElementById("cmd"),s=document.getElementById("status");let t;
+b.onclick=async()=>{try{await navigator.clipboard.writeText(c.textContent);b.classList.add("done");s.textContent="Copied"}
+catch{const r=document.createRange();r.selectNodeContents(c);getSelection().removeAllRanges();getSelection().addRange(r);s.textContent="Selected, now copy it"}
+clearTimeout(t);t=setTimeout(()=>{b.classList.remove("done");s.textContent=""},2000)};
+</script>`)
+}
+// a person is looking at this, so explain and offer a retry instead of sending JSON
+function signInFailed(base, status, message) {
+  return new Response(authPage(`<h1>Not signed in</h1><p>${esc(message)}</p><a href="${esc(base)}/auth/login">Try again</a>`),
+    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
 }
 function profileHTML(handle) {
   const h = JSON.stringify(handle).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
