@@ -3,6 +3,7 @@
 //   GET  /lostfm/api/stats            izie's public stats snapshot
 //   POST /lostfm/api/stats            music-stalker pushes it (Bearer LOSTFM_TOKEN)
 //   POST /lostfm/api/token            make a scrobble token (shown once; we only keep its hash)
+//   GET  /lostfm/api/item?type=track|artist&artist=X[&name=Y]   izie's counts, ranks, first/last and recent plays for one thing
 //   GET  /lostfm/api/inbox?after=N    pull listens sent with your token (Authorization: Token …)
 //   GET  /lostfm/api/me/stats         your profile stats, aggregated on the server (Authorization: Token …)
 //   GET  /lostfm/api/artist-image?name=X   artist photo via Spotify search, cached (so Apple Music and import-only users get pictures)
@@ -15,7 +16,7 @@
 // Everything lives in one SQLite-backed Durable Object: the free plan caps KV at 1,000 writes a day,
 // which a 2-minute stats push alone would nearly use up.
 import { DurableObject } from 'cloudflare:workers'
-import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor, publicPageOptions, publicListenPage } from './lostfm-core.js'
+import { parseSubmission, inboxStats, spotifyRecentToRows, nowPlayingFor, publicPageOptions, publicListenPage, itemStats, validTimeZone } from './lostfm-core.js'
 
 const MAX_STATS_BYTES = 2_000_000
 const MAX_SUBMIT_BYTES = 1_000_000
@@ -62,13 +63,16 @@ export async function handleLostfm(request, env, url) {
       }
       const text = await readCapped(request, MAX_STATS_BYTES)
       if (text === null) return new Response('too large', { status: 413 })
+      let data
       try {
-        const data = JSON.parse(text)
+        data = JSON.parse(text)
         if (typeof data !== 'object' || data === null || typeof data.total !== 'number') throw new Error('shape')
       } catch {
         return new Response('bad json', { status: 400 })
       }
-      await stub.putStats(text)
+      // the per-track rows are only for /api/item: keep them out of the profile response the page polls
+      const { library, ...profile } = data
+      await stub.putStats(JSON.stringify(profile), Array.isArray(library) ? JSON.stringify(library) : null)
       return new Response('ok')
     }
     return methodNotAllowed('GET, POST')
@@ -90,6 +94,17 @@ export async function handleLostfm(request, env, url) {
     if (!name) return json({ error: 'name is required' }, 400)
     const image = await stub.artistImage(name, Math.floor(Date.now() / 1000))
     return json({ image: image || '' }, 200, { 'cache-control': image ? 'public, max-age=86400' : 'public, max-age=3600' })
+  }
+
+  // izie's own numbers for one track or artist
+  if (path === '/api/item') {
+    if (request.method !== 'GET') return methodNotAllowed('GET')
+    const clean = (k) => (url.searchParams.get(k) || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 512)
+    const type = url.searchParams.get('type') === 'track' ? 'track' : 'artist'
+    const artist = clean('artist'), name = clean('name')
+    if (!artist || (type === 'track' && !name)) return json({ error: 'artist (and name for tracks) are required' }, 400)
+    const item = await stub.item({ type, artist, name })
+    return item ? json(item) : json({ error: 'no stats yet' }, 404)
   }
 
   if (path === '/api/info') {
@@ -164,7 +179,7 @@ export async function handleLostfm(request, env, url) {
   if (path === '/api/me/stats') {
     if (request.method !== 'GET') return methodNotAllowed('GET')
     if (!token) return json({ error: 'missing token' }, 401)
-    const res = await stub.myStats(await sha256(token), Math.floor(Date.now() / 1000))
+    const res = await stub.myStats(await sha256(token), Math.floor(Date.now() / 1000), validTimeZone(url.searchParams.get('tz')))
     if (!res) return json({ error: 'invalid token' }, 401)
     return json(res)
   }
@@ -415,8 +430,18 @@ export class LostfmStore extends DurableObject {
     return this.sql.exec('SELECT v FROM kv WHERE k = ?', 'stats').toArray()[0]?.v ?? null
   }
 
-  putStats(text) {
-    this.sql.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', 'stats', text)
+  putStats(text, library = null) {
+    const put = 'INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'
+    this.sql.exec(put, 'stats', text)
+    if (library) this.sql.exec(put, 'library', library)
+    else this.sql.exec('DELETE FROM kv WHERE k = ?', 'library')
+  }
+
+  item(query) {
+    const stats = this.getStats()
+    if (!stats) return null
+    const library = this.sql.exec('SELECT v FROM kv WHERE k = ?', 'library').toArray()[0]?.v
+    return itemStats(JSON.parse(stats), library ? JSON.parse(library) : null, query)
   }
 
   createToken(hash) {
@@ -436,10 +461,10 @@ export class LostfmStore extends DurableObject {
     this.sql.exec('DELETE FROM tokens WHERE hash = ?', hash)
   }
 
-  myStats(hash, now) {
+  myStats(hash, now, timeZone) {
     if (!this.tokenRow(hash)) return null
     const query = (sql, binds) => this.sql.exec(sql, ...binds).toArray()
-    const out = inboxStats(query, hash, now)
+    const out = inboxStats(query, hash, now, timeZone)
     const tok = this.sql.exec('SELECT now_playing, now_playing_at FROM tokens WHERE hash = ?', hash).toArray()[0]
     out.now_playing = nowPlayingFor(tok, now, NOW_PLAYING_TTL)
     return out

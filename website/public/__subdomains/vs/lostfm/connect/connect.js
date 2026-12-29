@@ -335,7 +335,7 @@ async function serverStats() {
   const token = store.get('lostfm.inboxToken')
   if (!token) return null
   try {
-    const r = await fetch('../api/me/stats', { headers: { authorization: `Token ${token}` }, cache: 'no-store' })
+    const r = await fetch(`../api/me/stats?${new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })}`, { headers: { authorization: `Token ${token}` }, cache: 'no-store' })
     return r.ok ? await r.json() : null
   } catch { return null }
 }

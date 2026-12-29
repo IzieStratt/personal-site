@@ -142,7 +142,7 @@ function top(list, keyFn, n, extra) {
 }
 
 /** Same shape as SpotifyScrobbler.stats() in music-stalker. artistImages: Map of artist name -> image url. */
-export function computeStats(listens, now = Math.floor(Date.now() / 1000), { recent = 50, n = 25, days = 365, artistImages = new Map() } = {}) {
+export function computeStats(listens, now = Math.floor(Date.now() / 1000), { recent = 50, n = 25, days = 365, artistImages = new Map(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } = {}) {
   const all = dedupe(listens).sort((a, b) => b.ts - a.ts)
   // a play without art borrows it from another play of the same track
   const artFor = new Map()
@@ -153,10 +153,12 @@ export function computeStats(listens, now = Math.floor(Date.now() / 1000), { rec
     tracks: new Set(all.map((l) => `${l.name}\u0000${l.artist}`)).size,
     first: all.length ? all.at(-1).ts : null, periods: {}, daily: {}, recent: [], now_playing: null,
   }
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+  out.tz = tz
   out.recent = all.slice(0, recent).map(({ name, artist, album, url, ts, image }) => ({ name, artist, album, url, ts, image: image || '' }))
   for (const l of all) {
     if (l.ts < now - days * 86400) break
-    const d = new Date(l.ts * 1000).toISOString().slice(0, 10)
+    const d = day.format(new Date(l.ts * 1000))
     out.daily[d] = (out.daily[d] || 0) + 1
   }
   for (const [label, d] of [['7d', 7], ['30d', 30], ['365d', 365], ['all', null]]) {
