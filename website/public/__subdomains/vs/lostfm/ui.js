@@ -68,8 +68,10 @@ export function ago(ts, now = Date.now() / 1000) {
   return new Date(ts * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short', year: s > 86400 * 300 ? 'numeric' : undefined })
 }
 
-function heatmap(daily) {
-  const today = new Date(); today.setUTCHours(0, 0, 0, 0)
+// `tz` is the zone the daily counts were bucketed in; "today" has to come from the same one.
+function heatmap(daily, tz = 'UTC') {
+  const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const today = new Date(`${todayKey}T00:00:00Z`)
   const start = new Date(+today - (52 * 7 + today.getUTCDay()) * 864e5)
   const max = Math.max(1, ...Object.values(daily || {}))
   let cells = ''
@@ -80,44 +82,50 @@ function heatmap(daily) {
     cells += `<i title="${key}: ${c} play${c === 1 ? '' : 's'}" style="background:var(--heat${lvl})"></i>`
   }
   return `<div class="heat-wrap"><div class="heat" role="img" aria-label="plays per day over the last year">${cells}</div></div>
-    <div class="legend">less <span class="sw">${[0, 1, 2, 3, 4].map((l) => `<i style="background:var(--heat${l})"></i>`).join('')}</span> more · one square per day (UTC)</div>`
+    <div class="legend">less <span class="sw">${[0, 1, 2, 3, 4].map((l) => `<i style="background:var(--heat${l})"></i>`).join('')}</span> more · one square per day (${esc(tz === 'UTC' ? 'UTC' : tz.split('/').pop().replace(/_/g, ' ') + ' time')})</div>`
 }
 
 const PERIODS = [['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['365d', 'Last year'], ['all', 'All time']]
 
-function tiles(items, sub) {
+const moreButton = (key, shown, total) =>
+  total > shown ? `<button class="more" data-all="${key}">Show all ${total}</button>` : ''
+
+function tiles(items, sub, limit) {
   if (!items.length) return '<p class="empty">Nothing in this period.</p>'
-  return `<ol class="tiles">${items.slice(0, 11).map((it, i) => {
+  return `<ol class="tiles">${items.slice(0, limit).map((it, i) => {
     const src = safeImage(it.image)
     return `<li style="${ph(it.name)}">
       ${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="letter" aria-hidden="true">${letter(it.name)}</span>`}
       <span class="rank">#${i + 1}</span>
-      <span class="cap"><b>${linked(it.name, it.url, it.artist === undefined ? 'artist' : 'album', it.artist)}</b><small>${sub(it)}</small></span>
+      <span class="cap"><b title="${esc(it.name)}">${linked(it.name, it.url, it.artist === undefined ? 'artist' : 'album', it.artist)}</b><small title="${esc(it.artist ?? '')}">${sub(it)}</small></span>
     </li>`
   }).join('')}</ol>`
 }
 
-function topTracks(items) {
+function topTracks(items, limit) {
   if (!items.length) return '<p class="empty">Nothing in this period.</p>'
   const max = items[0].plays
-  return `<ol class="rows">${items.slice(0, 15).map((t, i) => `<li>
+  return `<ol class="rows">${items.slice(0, limit).map((t, i) => `<li>
     <span class="rank">${i + 1}</span>${art(t.image, t.artist)}
-    <span class="text"><span class="name">${linked(t.name, t.url, 'track', t.artist)}</span><span class="by">${linked(t.artist, '', 'artist')}</span></span>
+    ${titled(t)}
     <span class="plays"><span class="fill" style="width:${Math.max(6, (t.plays / max) * 100)}%"></span><span>${plays(t.plays)}</span></span>
   </li>`).join('')}</ol>`
 }
+
+// long names are cut off with an ellipsis, so the full one is in the tooltip
+const titled = (t) => `<span class="text"><span class="name" title="${esc(t.name)}">${linked(t.name, t.url, 'track', t.artist)}</span><span class="by" title="${esc(t.artist)}">${linked(t.artist, '', 'artist')}</span></span>`
 
 function recentRows(stats, limit) {
   const np = stats.now_playing
   const rows = []
   if (np) {
     rows.push(`<li class="playing">${art(np.image, np.artist)}
-      <span class="text"><span class="name">${linked(np.name, np.url, 'track', np.artist)}</span><span class="by">${linked(np.artist, '', 'artist')}</span></span>
+      ${titled(np)}
       <time><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span> Scrobbling now</time></li>`)
   }
   for (const t of stats.recent.slice(0, limit)) {
     rows.push(`<li>${art(t.image, t.artist)}
-      <span class="text"><span class="name">${linked(t.name, t.url, 'track', t.artist)}</span><span class="by">${linked(t.artist, '', 'artist')}</span></span>
+      ${titled(t)}
       <time datetime="${new Date(t.ts * 1000).toISOString()}" title="${new Date(t.ts * 1000).toLocaleString('en')}">${ago(t.ts)}</time></li>`)
   }
   return `<ol class="rows no-rank">${rows.join('')}</ol>`
@@ -132,8 +140,15 @@ export function renderProfile(el, stats, opts) {
     el.innerHTML = `<p class="empty">${esc(opts.emptyText || 'No listens yet.')}</p>`
     return
   }
-  const period = stats.periods[opts.period] ? opts.period : '7d'
+  // until there is more than a year of history, "last year" is just "all time" twice
+  const overAYear = stats.first && stats.first < stats.generated_at - 365 * 86400
+  const periods = PERIODS.filter(([k]) => k !== '365d' || overAYear)
+  const wanted = periods.some(([k]) => k === opts.period) ? opts.period : opts.period === '365d' ? 'all' : '7d'
+  const period = stats.periods[wanted] ? wanted : '7d'
   const p = stats.periods[period]
+  const label = PERIODS.find(([k]) => k === period)[1].toLowerCase()
+  const open = opts.open || new Set()
+  const window_ = `<span class="muted">${label}</span>`
   const recentLimit = opts.recentLimit || 10
   const since = stats.first ? new Date(stats.first * 1000).toLocaleDateString('en', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
   const avatarImg = opts.avatarSrc || safeImage(opts.avatar) // avatarSrc: a file we host ourselves
@@ -144,7 +159,7 @@ export function renderProfile(el, stats, opts) {
         <h1>${esc(opts.name)}</h1>
         <p class="since">${since ? `${icon('calendar')} scrobbling since ${esc(since)}` : ''}</p>
         <dl class="counts">
-          <div><dt>Scrobbles</dt><dd>${fmt(stats.total)}</dd></div>
+          <div><dt>All-time scrobbles</dt><dd>${fmt(stats.total)}</dd></div>
           <div><dt>Artists</dt><dd>${fmt(stats.artists)}</dd></div>
           <div><dt>Tracks</dt><dd>${fmt(stats.tracks)}</dd></div>
         </dl>
@@ -159,31 +174,37 @@ export function renderProfile(el, stats, opts) {
     </section>
 
     <div class="periods" role="group" aria-label="time period">
-      ${PERIODS.map(([k, l]) => `<button data-period="${k}" aria-pressed="${k === period}">${l}</button>`).join('')}
+      ${periods.map(([k, l]) => `<button data-period="${k}" aria-pressed="${k === period}">${l}</button>`).join('')}
     </div>
 
     <section aria-labelledby="h-artists">
-      <div class="section-head"><h2 id="h-artists">${icon('mic')} Top artists</h2><span class="muted">${fmt(p.plays)} scrobble${p.plays === 1 ? '' : 's'}</span></div>
-      ${tiles(p.artists, (a) => plays(a.plays))}
+      <div class="section-head"><h2 id="h-artists">${icon('mic')} Top artists</h2><span class="muted">${label} · ${fmt(p.plays)} scrobble${p.plays === 1 ? '' : 's'}</span></div>
+      ${tiles(p.artists, (a) => plays(a.plays), open.has('artists') ? Infinity : 11)}
+      ${open.has('artists') ? '' : moreButton('artists', 11, p.artists.length)}
     </section>
 
     <section aria-labelledby="h-albums">
-      <div class="section-head"><h2 id="h-albums">${icon('disc')} Top albums</h2></div>
-      ${tiles(p.albums, (a) => `${esc(a.artist)} · ${plays(a.plays)}`)}
+      <div class="section-head"><h2 id="h-albums">${icon('disc')} Top albums</h2>${window_}</div>
+      ${tiles(p.albums, (a) => `${esc(a.artist)} · ${plays(a.plays)}`, open.has('albums') ? Infinity : 11)}
+      ${open.has('albums') ? '' : moreButton('albums', 11, p.albums.length)}
     </section>
 
     <section aria-labelledby="h-tracks">
-      <div class="section-head"><h2 id="h-tracks">${icon('chart')} Top tracks</h2></div>
-      ${topTracks(p.tracks)}
+      <div class="section-head"><h2 id="h-tracks">${icon('chart')} Top tracks</h2>${window_}</div>
+      ${topTracks(p.tracks, open.has('tracks') ? Infinity : 15)}
+      ${open.has('tracks') ? '' : moreButton('tracks', 15, p.tracks.length)}
     </section>
 
     <section aria-labelledby="h-activity">
       <div class="section-head"><h2 id="h-activity">${icon('calendar')} Listening activity</h2></div>
-      <div class="card">${heatmap(stats.daily)}</div>
+      <div class="card">${heatmap(stats.daily, stats.tz)}</div>
     </section>`
 
   const heat = el.querySelector('.heat-wrap')
   if (heat) heat.scrollLeft = heat.scrollWidth
   el.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => opts.onPeriod(b.dataset.period)))
-  el.querySelector('[data-more]')?.addEventListener('click', () => renderProfile(el, stats, { ...opts, recentLimit: 50 }))
+  // opts is shared with the next redraw (the page refreshes every minute), so what was opened stays open
+  const redraw = () => renderProfile(el, stats, opts)
+  el.querySelector('[data-more]')?.addEventListener('click', () => { opts.recentLimit = 50; redraw() })
+  el.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', () => { opts.open = open.add(b.dataset.all); redraw() }))
 }

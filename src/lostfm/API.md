@@ -16,6 +16,9 @@ Base URL: `https://vs.izie.top/lostfm`. Accounts are identified by a scrobble to
 | GET | `/api/me/stats` | token | Your profile: totals, top artists, tracks and albums for 7d / 30d / 365d / all, daily counts, recent plays, now playing. |
 | GET | `/api/inbox?after=N` | token | Raw plays with ids above `N`, 1000 at a time. Use `next` and `more` to page. |
 | GET | `/api/stats` | none | izie's public profile snapshot. |
+| GET | `/api/item?type=track\|artist&artist=X[&name=Y]` | none | izie's plays of one track or artist: `counts` and `ranks` for `7d` / `30d` / `all`, `first`, `last`, up to 10 `recent` plays and (artists) `tracks`. `full: false` means the pushed snapshot has no per-track rows, so only top lists and recent plays are known. |
+
+`/api/me/stats` takes `?tz=America/New_York` to name the `daily` days in that zone (UTC otherwise).
 
 `/api/me/stats` response, abridged:
 

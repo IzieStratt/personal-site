@@ -9,11 +9,14 @@ const el = document.getElementById('profile')
 let period = store.get('lostfm.period') || '7d'
 let stats = null
 
+const view = {
+  name: 'izie', avatar: 'iz', avatarSrc: 'avatar.jpg', updated: true, emptyText: 'No stats yet.',
+  onPeriod: (p) => { period = p; store.set('lostfm.period', p); draw() },
+}
+
 function draw() {
-  renderProfile(el, stats, {
-    name: 'izie', avatar: 'iz', avatarSrc: 'avatar.jpg', period, updated: true, emptyText: 'No stats yet.',
-    onPeriod: (p) => { period = p; store.set('lostfm.period', p); draw() },
-  })
+  view.period = period
+  renderProfile(el, stats, view)
 }
 
 async function load() {
