@@ -4,9 +4,9 @@
 :root {
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
   --radius: 10px; --radius-lg: 16px;
-  /* sketchbook: warm paper, black ink, plain blue links, a little of her pink */
+  /* sketchbook: warm paper, black ink, plum links, a little of her pink */
   --fg: #1f1d1a; --muted: #625c50; --faint: #7d7668; --bg: #fffdf7; --card: #fff8e8; --line: #e6dcc4; --ink: #1f1d1a;
-  --accent: #a82c92; --accent-fg: #fff; --link: #1d4ed8; --bar: #f8d3f1; --hover: #f7ecd6;
+  --accent: #a82c92; --accent-fg: #fff; --link: #9c2a86; --bar: #f8d3f1; --hover: #f7ecd6;
   --heat0: #efe8d6; --heat1: #f6c9ee; --heat2: #e374d6; --heat3: #b33aa4; --heat4: #71206a;
   /* sketched corners: every boxed thing shares them */
   --sketch: 14px 10px 16px 9px / 9px 15px 10px 14px;
@@ -16,14 +16,14 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --fg: #ece6da; --muted: #b3ab9a; --faint: #928a7b; --bg: #1b1916; --card: #24211d; --line: #3b362d; --ink: #ece6da;
-    --accent: #ee95e3; --accent-fg: #1b1916; --link: #9cc0ff; --bar: #52284c; --hover: #2d2924;
+    --accent: #ee95e3; --accent-fg: #1b1916; --link: #f29fe6; --bar: #52284c; --hover: #2d2924;
     --heat0: #2f2b25; --heat1: #5b2a54; --heat2: #8f3e84; --heat3: #c95dbc; --heat4: #f3a6e9;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --fg: #ece6da; --muted: #b3ab9a; --faint: #928a7b; --bg: #1b1916; --card: #24211d; --line: #3b362d; --ink: #ece6da;
-  --accent: #ee95e3; --accent-fg: #1b1916; --link: #9cc0ff; --bar: #52284c; --hover: #2d2924;
+  --accent: #ee95e3; --accent-fg: #1b1916; --link: #f29fe6; --bar: #52284c; --hover: #2d2924;
   --heat0: #2f2b25; --heat1: #5b2a54; --heat2: #8f3e84; --heat3: #c95dbc; --heat4: #f3a6e9;
   color-scheme: dark;
 }
