@@ -27,6 +27,9 @@ function token() {
   return 'vt_' + [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
 }
 const HANDLE = /^[a-z0-9][a-z0-9_-]{1,31}$/
+const SESSION_DAYS = 30 // browser sign-in, only used to manage your own profile
+// every read goes through this, so a blocked name never shows even when it keeps syncing
+const SHOWN = '(user_id, project) NOT IN (SELECT user_id, project FROM removed_projects)'
 const DEVICE = /^[A-Za-z0-9_-]{8,64}$/
 
 export class Vibetime extends DurableObject {
@@ -49,13 +52,66 @@ export class Vibetime extends DurableObject {
         project TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (user_id, source, date, project));
       CREATE TABLE IF NOT EXISTS removed_projects (user_id INTEGER NOT NULL, project TEXT NOT NULL,
         PRIMARY KEY (user_id, project));
+      CREATE TABLE IF NOT EXISTS sessions (sha TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
     `)
-    // Projects an owner asked to have wiped. They're deleted here and ignored on later sync/import.
-    this.sql.exec("INSERT OR IGNORE INTO removed_projects SELECT id, 'Slack_Bot' FROM users WHERE handle = 'izie'")
-    for (const t of ['minutes', 'imported'])
-      this.sql.exec(`DELETE FROM ${t} WHERE (user_id, project) IN (SELECT user_id, project FROM removed_projects)`)
     this.sockets = new Map() // user_id -> Set<WebSocket>
     this.insCache = new Map() // `${uid}|${tz}` -> {at, data}; short-lived, bounds anon /insights cost
+  }
+
+  // ---- browser sessions and deleting your own projects
+  async startSession(uid) {
+    const id = token().slice(3)
+    const now = Math.floor(this.now() / 1000)
+    this.sql.exec('DELETE FROM sessions WHERE expires < ?', now)
+    this.sql.exec('INSERT INTO sessions(sha, user_id, expires) VALUES(?,?,?)', await sha256hex(id), uid, now + SESSION_DAYS * DAY)
+    return `vt_session=${id}; Path=/vibetime/app; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * DAY}`
+  }
+  async sessionUser(req) {
+    const id = (req.headers.get('Cookie') || '').match(/(?:^|;\s*)vt_session=([0-9a-f]{48})/)?.[1]
+    if (!id) return null
+    const row = this.sql.exec('SELECT user_id FROM sessions WHERE sha = ? AND expires >= ?', await sha256hex(id), Math.floor(this.now() / 1000)).toArray()[0]
+    return row ? this.userById(row.user_id) : null
+  }
+  // Every project the user has any time on, all time.
+  ownProjects(uid) {
+    const list = new Map()
+    const add = (project, key, s) => {
+      if (!list.has(project)) list.set(project, { project, tracked: 0, imported: 0 })
+      list.get(project)[key] = s
+    }
+    for (const r of this.sql.exec(
+      'SELECT project, SUM(s) AS s FROM (SELECT project, minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? AND ' + SHOWN + ' GROUP BY project, minute) GROUP BY project', uid,
+    ).toArray()) add(r.project, 'tracked', r.s)
+    for (const [project, s] of Object.entries(this.importedTotals(uid).byProject)) add(project, 'imported', s)
+    return [...list.values()].sort((a, b) => b.tracked + b.imported - a.tracked - a.imported)
+  }
+
+  // Form posts from the profile page. The Origin check stops other sites (and other izie.top hosts) posting them.
+  async manage(request, path) {
+    const base = this.env.VIBETIME_PUBLIC_URL
+    if (!base || request.headers.get('Origin') !== new URL(base).origin) return fail(403, 'bad origin')
+    const user = await this.sessionUser(request)
+    if (!user) return fail(401, 'sign in first')
+    const back = `${base}/u/${encodeURIComponent(user.handle)}`
+    if (path === '/auth/logout') {
+      this.sql.exec('DELETE FROM sessions WHERE user_id = ?', user.id)
+      return new Response(null, { status: 303, headers: { Location: back, 'Set-Cookie': 'vt_session=; Path=/vibetime/app; Max-Age=0' } })
+    }
+    const project = String((await request.formData().catch(() => null))?.get('project') ?? '').trim()
+    if (!project || project.length > 200) return fail(400, 'bad project name')
+    if (path === '/projects/unblock') {
+      this.sql.exec('DELETE FROM removed_projects WHERE user_id = ? AND project = ?', user.id, project)
+    } else {
+      if (path === '/projects/delete') {
+        if (!this.ownProjects(user.id).some((p) => p.project === project)) return fail(404, 'no such project')
+        for (const t of ['minutes', 'imported']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ? AND project = ?`, user.id, project)
+      }
+      this.sql.exec('INSERT OR IGNORE INTO removed_projects(user_id, project) VALUES(?,?)', user.id, project)
+    }
+    this.invalidate(user.id)
+    this.board = null
+    this.notify(user.id)
+    return new Response(null, { status: 303, headers: { Location: `${back}#${path === '/projects/delete' ? 'yours' : 'blocked'}` } })
   }
 
   now() {
@@ -106,7 +162,6 @@ export class Vibetime extends DurableObject {
       user.id, body.device, body.head, clamp(body.count, 0, 1e9), now.getTime())
     this.sql.exec('DELETE FROM commitments WHERE user_id = ? AND received_at < ?', user.id, now.getTime() - COMMITMENT_TTL_MS)
     const oldest = Math.floor((nowS - SYNC_WINDOW_MIN * 60) / 60) * 60
-    const removed = this.removedProjects(user.id)
     let accepted = 0, rejected = 0
     for (const m of minutes) {
       if (!m || typeof m !== 'object' || typeof m.project !== 'string' || !m.project || m.project.length > 200 ||
@@ -114,7 +169,6 @@ export class Vibetime extends DurableObject {
         rejected++
         continue
       }
-      if (removed.has(m.project)) continue
       const sec = clamp(m.seconds, 0, 60)
       // The three attention modes can't sum to more than the minute's real seconds (you can't be
       // hands-on and steering in the same second). Normalize an over-reported split down to sec.
@@ -136,8 +190,8 @@ export class Vibetime extends DurableObject {
     return json({ accepted, rejected })
   }
 
-  removedProjects(uid) {
-    return new Set(this.sql.exec('SELECT project FROM removed_projects WHERE user_id = ?', uid).toArray().map((r) => r.project))
+  blockedProjects(uid) {
+    return this.sql.exec('SELECT project FROM removed_projects WHERE user_id = ? ORDER BY project', uid).toArray().map((r) => r.project)
   }
 
   // ---- stats / insights (cross-device merge, at most 60s per minute)
@@ -147,7 +201,7 @@ export class Vibetime extends DurableObject {
     const today = parts.start // ms at local midnight today
     const start = today - 29 * 86400000
     const rows = this.sql.exec(
-      'SELECT project, minute, seconds, prompts, ai_lines, human_edits, hands_on, steering, watching FROM minutes WHERE user_id = ? AND minute >= ?',
+      'SELECT project, minute, seconds, prompts, ai_lines, human_edits, hands_on, steering, watching FROM minutes WHERE user_id = ? AND minute >= ? AND ' + SHOWN,
       user.id, Math.floor((start - 86400000) / 1000),
     ).toArray()
     const perMin = new Map() // minute -> [{project,sec,modes}]
@@ -217,7 +271,7 @@ export class Vibetime extends DurableObject {
     let first = today - (HEAT_DAYS - 1) * 86400000
     // 15-minute buckets: every real UTC offset is a multiple of 15 minutes, so a bucket never straddles a day.
     for (const r of this.sql.exec(
-      'SELECT minute / 900 AS q, SUM(s) AS s FROM (SELECT minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? GROUP BY minute) GROUP BY q', uid,
+      'SELECT minute / 900 AS q, SUM(s) AS s FROM (SELECT minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? AND ' + SHOWN + ' GROUP BY minute) GROUP BY q', uid,
     ).toArray()) {
       const ms = r.q * 900000
       first = Math.min(first, ms)
@@ -241,7 +295,7 @@ export class Vibetime extends DurableObject {
     const since = Math.floor(this.now() / 1000) - 7 * DAY
     const data = this.sql.exec(
       `SELECT u.handle, SUM(m.s) AS seconds FROM
-         (SELECT user_id, minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE minute >= ? GROUP BY user_id, minute) m
+         (SELECT user_id, minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE minute >= ? AND ${SHOWN} GROUP BY user_id, minute) m
        JOIN users u ON u.id = m.user_id WHERE u.public = 1 GROUP BY u.id HAVING seconds >= 60
        ORDER BY seconds DESC, u.handle LIMIT 100`, since,
     ).toArray().map((r) => ({ handle: r.handle, seconds: r.seconds }))
@@ -252,9 +306,9 @@ export class Vibetime extends DurableObject {
   badge(user) {
     const since = Math.floor(this.now() / 1000) - 30 * DAY
     const { s } = this.sql.exec(
-      'SELECT COALESCE(SUM(s), 0) AS s FROM (SELECT MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? AND minute >= ? GROUP BY minute)', user.id, since,
+      'SELECT COALESCE(SUM(s), 0) AS s FROM (SELECT MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? AND minute >= ? AND ' + SHOWN + ' GROUP BY minute)', user.id, since,
     ).toArray()[0]
-    return json({ schemaVersion: 1, label: 'vibetime', message: `${(s / 3600).toFixed(1)} h attended (30d)`, color: 'e374d6' },
+    return json({ schemaVersion: 1, label: 'vibetime', message: `${(s / 3600).toFixed(1)} h attended (30d)`, color: 'c2410c' },
       200, { 'cache-control': 'max-age=300' })
   }
 
@@ -274,11 +328,11 @@ export class Vibetime extends DurableObject {
 
   importedTotals(uid) {
     const byProject = {}
-    for (const r of this.sql.exec('SELECT project, SUM(seconds) s FROM imported WHERE user_id = ? GROUP BY project', uid).toArray())
+    for (const r of this.sql.exec('SELECT project, SUM(seconds) s FROM imported WHERE user_id = ? AND ' + SHOWN + ' GROUP BY project', uid).toArray())
       byProject[r.project] = r.s
     // Total caps each calendar day at 24h across all sources, so stacking sources can't inflate it.
     let total = 0
-    for (const r of this.sql.exec('SELECT date, SUM(seconds) s FROM imported WHERE user_id = ? GROUP BY date', uid).toArray())
+    for (const r of this.sql.exec('SELECT date, SUM(seconds) s FROM imported WHERE user_id = ? AND ' + SHOWN + ' GROUP BY date', uid).toArray())
       total += Math.min(r.s, DAY)
     return { byProject, total }
   }
@@ -287,13 +341,11 @@ export class Vibetime extends DurableObject {
     if (!body || !/^[a-z0-9_-]{2,32}$/.test(body.source || '')) return fail(400, 'bad source')
     const days = Array.isArray(body.days) ? body.days : []
     if (days.length > MAX_IMPORT_DAYS) return fail(413, 'too many days in one import')
-    const removed = this.removedProjects(user.id)
     let ok = 0, bad = 0
     for (const d of days) {
       const sec = Math.floor(Number(d && d.seconds))
       if (!d || !validDate(d.date) || typeof d.project !== 'string' || !d.project || d.project.length > 200 ||
           !Number.isFinite(sec) || sec <= 0) { bad++; continue }
-      if (removed.has(d.project)) continue
       this.sql.exec('INSERT INTO imported(user_id, source, date, project, seconds) VALUES(?,?,?,?,?) ON CONFLICT(user_id, source, date, project) DO UPDATE SET seconds = excluded.seconds',
         user.id, body.source, d.date, d.project, Math.min(sec, DAY))
       ok++
@@ -333,7 +385,7 @@ export class Vibetime extends DurableObject {
       if ((m = p.match(/^\/api\/v1\/users\/([^/]+)\/(stats|insights|live|badge\.json)$/))) {
         let h; try { h = decodeURIComponent(m[1]) } catch { return fail(404, 'no such public user') }
         const user = this.userByHandle(h)
-        if (!user || !user.public) return fail(404, 'no such public user')
+        if (!user || (!user.public && (await this.sessionUser(request))?.id !== user.id)) return fail(404, 'no such public user')
         const loc = url.searchParams.get('tz') || 'UTC'
         if (!validTZ(loc)) return fail(400, 'unknown time zone')
         if (m[2] === 'badge.json') return this.badge(user)
@@ -346,9 +398,12 @@ export class Vibetime extends DurableObject {
       if ((m = p.match(/^\/u\/([^/]+)$/))) {
         let h; try { h = decodeURIComponent(m[1]) } catch { return new Response('not found', { status: 404 }) }
         const user = this.userByHandle(h)
-        if (!user || !user.public) return new Response('not found', { status: 404 })
-        return this.profilePage(user)
+        const owner = !!user && (await this.sessionUser(request))?.id === user.id
+        if (!user || (!user.public && !owner)) return new Response('not found', { status: 404 })
+        return this.profilePage(user, owner)
       }
+
+      if (['/projects/delete', '/projects/block', '/projects/unblock', '/auth/logout'].includes(p) && method === 'POST') return this.manage(request, p)
 
       // authed
       const user = await this.userByToken(request)
@@ -394,7 +449,7 @@ export class Vibetime extends DurableObject {
   oauthStart(url) {
     const o = this.oauthCfg()
     if (!o) return fail(404, 'login not configured')
-    const state = token().slice(3)
+    const state = token().slice(3) + (url.searchParams.has('manage') ? '.manage' : '')
     const q = new URLSearchParams({
       response_type: 'code', client_id: o.clientId, redirect_uri: o.redirect,
       scope: 'openid email slack_id verification_status', state, // no 'profile': we don't want anyone's name
@@ -411,23 +466,33 @@ export class Vibetime extends DurableObject {
   async oauthCallback(request, url) {
     const o = this.oauthCfg()
     if (!o) return fail(404, 'login not configured')
+    const manage = (url.searchParams.get('state') || '').endsWith('.manage')
+    const failed = (status, message) => signInFailed(o.base, status, message, manage)
     const cookie = (request.headers.get('Cookie') || '').match(/vt_state=([^;]+)/)
-    if (!cookie || cookie[1] !== url.searchParams.get('state')) return signInFailed(o.base, 400, 'That sign-in expired.')
+    if (!cookie || cookie[1] !== url.searchParams.get('state')) return failed(400, 'That sign-in expired.')
     const code = url.searchParams.get('code')
-    if (!code) return signInFailed(o.base, 400, 'Sign-in was cancelled.')
+    if (!code) return failed(400, 'Sign-in was cancelled.')
     const tr = await fetch(o.token, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: o.redirect, client_id: o.clientId, client_secret: o.clientSecret }),
     })
-    if (!tr.ok) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
+    if (!tr.ok) return failed(502, "Hack Club didn't finish signing you in.")
     const tok = await tr.json()
-    if (!tok.access_token) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
+    if (!tok.access_token) return failed(502, "Hack Club didn't finish signing you in.")
     const ur = await fetch(o.userinfo, { headers: { Authorization: `Bearer ${tok.access_token}` } })
-    if (!ur.ok) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
+    if (!ur.ok) return failed(502, "Hack Club didn't finish signing you in.")
     const info = await ur.json()
-    if (!info.sub) return signInFailed(o.base, 502, "Hack Club didn't finish signing you in.")
+    if (!info.sub) return failed(502, "Hack Club didn't finish signing you in.")
     const apiTok = token()
-    const existing = this.sql.exec('SELECT handle FROM users WHERE oauth_sub = ?', info.sub).toArray()[0]
+    const existing = this.sql.exec('SELECT id, handle FROM users WHERE oauth_sub = ?', info.sub).toArray()[0]
+    const clearState = 'vt_state=; Path=/vibetime/app/auth; Max-Age=0'
+    if (manage) {
+      if (!existing) return failed(404, 'There is no vibetime account for that Hack Club login.')
+      const headers = new Headers({ Location: `${o.base}/u/${encodeURIComponent(existing.handle)}#yours`, 'cache-control': 'no-store' })
+      headers.append('Set-Cookie', clearState)
+      headers.append('Set-Cookie', await this.startSession(existing.id))
+      return new Response(null, { status: 302, headers })
+    }
     let handle
     if (existing) {
       handle = existing.handle
@@ -441,10 +506,10 @@ export class Vibetime extends DurableObject {
         handle, await sha256hex(apiTok), Math.floor(this.now() / 1000), info.sub, info.email || null, info.slack_id || null,
         info.verification_status || null, info.ysws_eligible == null ? null : info.ysws_eligible ? 1 : 0)
     }
-    return new Response(tokenPage(handle, o.base, apiTok), {
-      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
-        'Set-Cookie': 'vt_state=; Path=/vibetime/app/auth; Max-Age=0' },
-    })
+    const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    headers.append('Set-Cookie', clearState)
+    headers.append('Set-Cookie', await this.startSession(this.userByHandle(handle).id))
+    return new Response(tokenPage(handle, o.base, apiTok), { headers })
   }
 
   oauthCfg() {
@@ -475,8 +540,9 @@ export class Vibetime extends DurableObject {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  profilePage(user) {
-    return new Response(profileHTML(user.handle), { headers: { 'content-type': 'text/html; charset=utf-8' } })
+  profilePage(user, owner) {
+    return new Response(profileHTML(user.handle, owner ? { projects: this.ownProjects(user.id), blocked: this.blockedProjects(user.id) } : null),
+      { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' } })
   }
 }
 
@@ -525,13 +591,14 @@ clearTimeout(t);t=setTimeout(()=>{b.classList.remove("done");s.textContent=""},2
 </script>`)
 }
 // a person is looking at this, so explain and offer a retry instead of sending JSON
-function signInFailed(base, status, message) {
-  return new Response(authPage(`<h1>Not signed in</h1><p>${esc(message)}</p><a href="${esc(base)}/auth/login">Try again</a>`),
+function signInFailed(base, status, message, manage) {
+  return new Response(authPage(`<h1>Not signed in</h1><p>${esc(message)}</p><a href="${esc(base)}/auth/login${manage ? '?manage=1' : ''}">Try again</a>`),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
 }
-// Profile and leaderboard: same paper and xkcd font as sign-in, pink for data, no boxed outlines.
+// Profile and leaderboard: same paper and xkcd font as sign-in, the orange accent for data, no boxed outlines.
 const PAGE_CSS = `${PAPER_CSS}
-:root{--pink:#e374d6;--soft:color-mix(in srgb,var(--fg) 62%,var(--bg))}
+:root{--accent:#c2410c;--soft:color-mix(in srgb,var(--fg) 62%,var(--bg))}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--accent:#fb923c}}:root[data-theme="dark"]{--accent:#fb923c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.15rem/1.5 "xkcd Script",cursive}
 main{width:min(42rem,calc(100% - 2.5rem));margin:4.5rem auto 3rem}
 h1{margin:0;font-size:2rem;line-height:1.25;font-weight:normal;overflow-wrap:anywhere}
@@ -553,12 +620,25 @@ function leaderboardHTML(rows) {
   const max = rows[0]?.seconds || 1
   const list = rows.map((r, i) => `<tr><td class="n soft">${i + 1}</td><td><a href="u/${encodeURIComponent(r.handle)}">${esc(r.handle)}</a><i style="width:${Math.max(1, Math.round(r.seconds / max * 100))}%"></i></td><td>${fmt(r.seconds)}</td></tr>`).join('')
   return page('vibetime leaderboard',
-    `td{vertical-align:top;padding:.45rem 0}td.n{width:2.5rem}td i{display:block;height:.4rem;border-radius:.2rem;background:var(--pink)}`,
+    `td{vertical-align:top;padding:.45rem 0}td.n{width:2.5rem}td i{display:block;height:.4rem;border-radius:.2rem;background:var(--accent)}`,
     `<h1>Leaderboard</h1><p class="soft">Attended time building with AI, last 7 days. Imported history doesn't count.</p>
 ${rows.length ? `<table style="margin-top:1.5rem">${list}</table>` : '<p style="margin-top:1.5rem">Nobody has tracked any time this week yet.</p>'}`)
 }
 
-function profileHTML(handle) {
+// The owner's own list, with a two-step delete that needs no script.
+function ownHTML({ projects, blocked }) {
+  const fmt = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}m` : `${m}m` }
+  const rows = projects.map((p) => `<li><span class="name">${esc(p.project)}</span><span class="time">${p.tracked || !p.imported ? fmt(p.tracked) : ''}${p.imported ? `${p.tracked ? ' + ' : ''}${fmt(p.imported)} imported` : ''}</span>
+<details><summary><span class="ask">delete</span><span class="keep">keep it</span></summary><form method="post" action="../projects/delete"><input type="hidden" name="project" value="${esc(p.project)}">
+<p>Delete <b>${esc(p.project)}</b>? Its time is erased for good, and the name goes on your blocked list so it doesn't come back.</p><button>Yes, delete it</button></form></details></li>`).join('')
+  return `<h2 id="yours">Your projects, all time</h2>${projects.length ? `<ul class="own">${rows}</ul>` : '<p class="soft">No projects yet.</p>'}
+<h2 id="blocked">Blocked names</h2><p class="soft">These never show on your profile or the leaderboard, even if your computer keeps syncing them.</p>
+<form class="add" method="post" action="../projects/block"><input name="project" required maxlength="200" placeholder="project name" aria-label="Project name to block" autocomplete="off" autocapitalize="off"><button>Block</button></form>
+<ul class="own">${blocked.map((n) => `<li><span class="name">${esc(n)}</span><form method="post" action="../projects/unblock"><input type="hidden" name="project" value="${esc(n)}"><button class="plain">unblock</button></form></li>`).join('')}</ul>
+<form method="post" action="../auth/logout" style="margin-top:1.5rem"><button class="plain">Sign out</button></form>`
+}
+
+function profileHTML(handle, own) {
   const h = JSON.stringify(handle).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
   return page(`${esc(handle)} on vibetime`, `
 .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-top:1.75rem}
@@ -566,17 +646,25 @@ function profileHTML(handle) {
 @media(max-width:560px){.tiles{grid-template-columns:repeat(2,1fr)}}
 .split{display:flex;height:.9rem;border-radius:.45rem;overflow:hidden;background:var(--code-bg)}.split i{display:block;height:100%}
 .legend{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;margin-top:.5rem;font-size:.95rem}.legend s{display:inline-block;width:.7rem;height:.7rem;border-radius:.2rem;margin-right:.4rem;text-decoration:none}
-:root{--m0:var(--pink);--m1:color-mix(in srgb,var(--pink) 55%,var(--fg));--m2:color-mix(in srgb,var(--pink) 40%,var(--bg))}
-rect.c0{fill:var(--code-bg)}rect.c1{fill:color-mix(in srgb,var(--pink) 30%,var(--bg))}rect.c2{fill:color-mix(in srgb,var(--pink) 60%,var(--bg))}rect.c3{fill:var(--pink)}rect.c4{fill:color-mix(in srgb,var(--pink) 70%,var(--fg))}
-.live{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--pink);margin-right:.45rem}`,
+:root{--m0:var(--accent);--m1:color-mix(in srgb,var(--accent) 55%,var(--fg));--m2:color-mix(in srgb,var(--accent) 40%,var(--bg))}
+rect.c0{fill:var(--code-bg)}rect.c1{fill:color-mix(in srgb,var(--accent) 30%,var(--bg))}rect.c2{fill:color-mix(in srgb,var(--accent) 60%,var(--bg))}rect.c3{fill:var(--accent)}rect.c4{fill:color-mix(in srgb,var(--accent) 70%,var(--fg))}
+.live{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--accent);margin-right:.45rem}
+.own{list-style:none;margin:0;padding:0}.own li{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto 4.6rem;column-gap:1rem;align-items:baseline;padding:.3rem 0}
+.own .name{overflow-wrap:anywhere}.own .time{text-align:right;font-variant-numeric:tabular-nums}.own details{grid-column:1/-1;grid-row:2}
+.own summary{position:absolute;right:0;top:.3rem;list-style:none;cursor:pointer;color:var(--link);text-decoration:underline;text-align:right}.own summary::-webkit-details-marker{display:none}
+.own .keep,.own [open] .ask{display:none}.own [open] .keep{display:inline}.own details form{margin:.5rem 0 .75rem;padding:.9rem 1rem;border-radius:.75rem;background:var(--code-bg);color:var(--code-fg)}
+.own details p{margin:0 0 .75rem;overflow-wrap:anywhere}.own button,.add button{border:0;border-radius:.5rem;padding:.45rem .9rem;background:var(--accent);color:var(--bg);font:inherit;cursor:pointer}
+.own li>form{grid-column:3;text-align:right}.add{display:flex;gap:.6rem;margin:.75rem 0}.add input{flex:1;min-width:0;border:0;border-radius:.5rem;padding:.5rem .8rem;background:var(--code-bg);color:var(--fg);font:inherit}
+button.plain{padding:0;border:0;background:none;color:var(--link);font:inherit;text-decoration:underline;cursor:pointer}`,
     `<h1 id="h">${esc(handle)}</h1><p class="soft"><span class="live"></span>Attended time building with AI. Updates live. <a href="../leaderboard">Leaderboard</a></p>
 <div class="tiles"><div><b id="today">–</b><span>today</span></div><div><b id="week">–</b><span id="weekd">last 7 days</span></div>
 <div><b id="streak">–</b><span id="streakd">day streak</span></div><div><b id="best">–</b><span id="bestd">best day</span></div></div>
 <h2>Last 6 months</h2><svg id="heat" role="img" aria-label="Attended time per day, last 6 months"></svg>
 <p class="soft" style="font-size:.9rem" id="picked">Tap a square to see that day.</p>
 <h2>Where your attention went</h2><div class="split" id="split"></div><div class="legend" id="splitl"></div>
-<h2>Projects, last 30 days</h2><table id="projects"></table>
+${own ? ownHTML(own) : `<h2>Projects, last 30 days</h2><table id="projects"></table>
 <div id="imp" hidden><h2>Imported history (unverified)</h2><table id="imported"></table></div>
+<p class="soft" style="margin-top:2rem;font-size:.95rem">Is this you? <a href="../auth/login?manage=1" rel="nofollow">Sign in to delete or block projects</a></p>`}
 <script>
 const handle=${h},tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",NS="http://www.w3.org/2000/svg";
 ${FMT_JS}
@@ -599,7 +687,7 @@ function render(s){const today=s.days[s.days.length-1];
  const mt=modes.reduce((a,m)=>a+m[1],0),sp=document.getElementById("split"),sl=document.getElementById("splitl");sp.replaceChildren();sl.replaceChildren();
  modes.forEach(([name,sec,v])=>{const pct=mt?Math.round(sec/mt*100):0,seg=document.createElement("i");seg.style.width=pct+"%";seg.style.background="var("+v+")";seg.title=name+": "+fmt(sec);sp.append(seg);
  const l=document.createElement("span"),sw=document.createElement("s");sw.style.background="var("+v+")";l.append(sw,pct+"% "+name);sl.append(l)});
- rows("projects",s.projects);document.getElementById("imp").hidden=!rows("imported",s.imported||{})}
+ if(document.getElementById("projects")){rows("projects",s.projects);document.getElementById("imp").hidden=!rows("imported",s.imported||{})}}
 async function poll(){try{const r=await fetch("/vibetime/app/api/v1/users/"+encodeURIComponent(handle)+"/insights?tz="+encodeURIComponent(tz));if(r.ok)render(await r.json())}catch{}}
 poll();
 // the socket only says "something changed": its payload is in UTC, so refetch in the viewer's time zone
