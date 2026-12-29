@@ -550,9 +550,9 @@ export class Vibetime extends DurableObject {
 const TOGGLE_CSS = `.theme-toggle{position:absolute;top:.4rem;right:.75rem;z-index:1;padding:6px;border:0;background:none;color:var(--fg);font:inherit;font-size:1rem;cursor:pointer}.theme-face{display:inline-flex;align-items:center;gap:.45rem;padding:.25rem .7rem .25rem .5rem;border:2px solid var(--fg);border-radius:.75rem;background:var(--bg);transition:transform .15s,background-color .15s,color .15s}.theme-toggle:hover .theme-face,.theme-toggle:focus-visible .theme-face{background:var(--fg);color:var(--bg);transform:translateY(-2px) rotate(-1deg)}.theme-icon{display:block;width:1.15rem;height:1.15rem;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}@media(prefers-reduced-motion:reduce){.theme-face{transition:none}.theme-toggle:hover .theme-face,.theme-toggle:focus-visible .theme-face{transform:none}}`
 // shared by the signed-in page and its error page
 const PAPER_CSS = `@font-face{font-family:"xkcd Script";src:url("/cdn/fonts/xkcd-script-latin.woff2") format("woff2");font-display:swap}
-:root{color-scheme:light;--bg:#fffdf7;--fg:#222;--code-bg:#eee9dc;--code-fg:#594733;--link:#0000ee}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}`
+:root{color-scheme:light;--bg:#fffdf7;--fg:#222;--code-bg:#eee9dc;--code-fg:#594733;--link:#9c2a86}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#f29fe6}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#f29fe6}`
 
 function authPage(body) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -606,6 +606,8 @@ h2{margin:2.25rem 0 .5rem;font-size:1.3rem;font-weight:normal}
 p{margin:.25rem 0}a{color:var(--link)}.soft{color:var(--soft)}
 table{width:100%;border-collapse:collapse}td{padding:.3rem 0;overflow-wrap:anywhere}td:last-child{text-align:right;white-space:nowrap;padding-left:1rem;font-variant-numeric:tabular-nums}
 svg{display:block;width:100%;height:auto}
+.box{border:2px solid var(--fg);border-radius:255px 14px 225px 14px/14px 225px 14px 255px;padding:.9rem 1.15rem}
+.box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
 ${TOGGLE_CSS}`
 
 const FMT_JS = `const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+"h "+m+"m":m+"m"};`
@@ -622,7 +624,7 @@ function leaderboardHTML(rows) {
   return page('vibetime leaderboard',
     `td{vertical-align:top;padding:.45rem 0}td.n{width:2.5rem}td i{display:block;height:.4rem;border-radius:.2rem;background:var(--accent)}`,
     `<h1>Leaderboard</h1><p class="soft">Attended time building with AI, last 7 days. Imported history doesn't count.</p>
-${rows.length ? `<table style="margin-top:1.5rem">${list}</table>` : '<p style="margin-top:1.5rem">Nobody has tracked any time this week yet.</p>'}`)
+${rows.length ? `<div class="box" style="margin-top:1.5rem"><table>${list}</table></div>` : '<div class="box" style="margin-top:1.5rem"><p>Nobody has tracked any time this week yet.</p></div>'}`)
 }
 
 // The owner's own list, with a two-step delete that needs no script.
@@ -631,17 +633,17 @@ function ownHTML({ projects, blocked }) {
   const rows = projects.map((p) => `<li><span class="name">${esc(p.project)}</span><span class="time">${p.tracked || !p.imported ? fmt(p.tracked) : ''}${p.imported ? `${p.tracked ? ' + ' : ''}${fmt(p.imported)} imported` : ''}</span>
 <details><summary><span class="ask">delete</span><span class="keep">keep it</span></summary><form method="post" action="../projects/delete"><input type="hidden" name="project" value="${esc(p.project)}">
 <p>Delete <b>${esc(p.project)}</b>? Its time is erased for good, and the name goes on your blocked list so it doesn't come back.</p><button>Yes, delete it</button></form></details></li>`).join('')
-  return `<h2 id="yours">Your projects, all time</h2>${projects.length ? `<ul class="own">${rows}</ul>` : '<p class="soft">No projects yet.</p>'}
-<h2 id="blocked">Blocked names</h2><p class="soft">These never show on your profile or the leaderboard, even if your computer keeps syncing them.</p>
+  return `<h2 id="yours">Your projects, all time</h2><div class="box">${projects.length ? `<ul class="own">${rows}</ul>` : '<p class="soft">No projects yet.</p>'}</div>
+<h2 id="blocked">Blocked names</h2><div class="box"><p class="soft">These never show on your profile or the leaderboard, even if your computer keeps syncing them.</p>
 <form class="add" method="post" action="../projects/block"><input name="project" required maxlength="200" placeholder="project name" aria-label="Project name to block" autocomplete="off" autocapitalize="off"><button>Block</button></form>
-<ul class="own">${blocked.map((n) => `<li><span class="name">${esc(n)}</span><form method="post" action="../projects/unblock"><input type="hidden" name="project" value="${esc(n)}"><button class="plain">unblock</button></form></li>`).join('')}</ul>
+<ul class="own">${blocked.map((n) => `<li><span class="name">${esc(n)}</span><form method="post" action="../projects/unblock"><input type="hidden" name="project" value="${esc(n)}"><button class="plain">unblock</button></form></li>`).join('')}</ul></div>
 <form method="post" action="../auth/logout" style="margin-top:1.5rem"><button class="plain">Sign out</button></form>`
 }
 
 function profileHTML(handle, own) {
   const h = JSON.stringify(handle).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
   return page(`${esc(handle)} on vibetime`, `
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-top:1.75rem}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:.75rem;margin-top:1.75rem}.tiles .box{padding:.75rem .9rem}
 .tiles b{display:block;font-size:1.8rem;line-height:1.3;font-weight:normal;white-space:nowrap}.tiles span{display:block;font-size:.9rem;color:var(--soft)}
 @media(max-width:560px){.tiles{grid-template-columns:repeat(2,1fr)}}
 .split{display:flex;height:.9rem;border-radius:.45rem;overflow:hidden;background:var(--code-bg)}.split i{display:block;height:100%}
@@ -653,17 +655,17 @@ rect.c0{fill:var(--code-bg)}rect.c1{fill:color-mix(in srgb,var(--accent) 30%,var
 .own .name{overflow-wrap:anywhere}.own .time{text-align:right;font-variant-numeric:tabular-nums}.own details{grid-column:1/-1;grid-row:2}
 .own summary{position:absolute;right:0;top:.3rem;list-style:none;cursor:pointer;color:var(--link);text-decoration:underline;text-align:right}.own summary::-webkit-details-marker{display:none}
 .own .keep,.own [open] .ask{display:none}.own [open] .keep{display:inline}.own details form{margin:.5rem 0 .75rem;padding:.9rem 1rem;border-radius:.75rem;background:var(--code-bg);color:var(--code-fg)}
-.own details p{margin:0 0 .75rem;overflow-wrap:anywhere}.own button,.add button{border:0;border-radius:.5rem;padding:.45rem .9rem;background:var(--accent);color:var(--bg);font:inherit;cursor:pointer}
-.own li>form{grid-column:3;text-align:right}.add{display:flex;gap:.6rem;margin:.75rem 0}.add input{flex:1;min-width:0;border:0;border-radius:.5rem;padding:.5rem .8rem;background:var(--code-bg);color:var(--fg);font:inherit}
+.own details p{margin:0 0 .75rem;overflow-wrap:anywhere}.own button,.add button{border:2px solid var(--fg);border-radius:.6rem;padding:.45rem .9rem;background:var(--accent);color:var(--bg);font:inherit;cursor:pointer}
+.own li>form{grid-column:3;text-align:right}.add{display:flex;gap:.6rem;margin:.75rem 0}.add input{flex:1;min-width:0;border:2px solid var(--fg);border-radius:.6rem;padding:.5rem .8rem;background:var(--code-bg);color:var(--fg);font:inherit}
 button.plain{padding:0;border:0;background:none;color:var(--link);font:inherit;text-decoration:underline;cursor:pointer}`,
     `<h1 id="h">${esc(handle)}</h1><p class="soft"><span class="live"></span>Attended time building with AI. Updates live. <a href="../leaderboard">Leaderboard</a></p>
-<div class="tiles"><div><b id="today">–</b><span>today</span></div><div><b id="week">–</b><span id="weekd">last 7 days</span></div>
-<div><b id="streak">–</b><span id="streakd">day streak</span></div><div><b id="best">–</b><span id="bestd">best day</span></div></div>
-<h2>Last 6 months</h2><svg id="heat" role="img" aria-label="Attended time per day, last 6 months"></svg>
-<p class="soft" style="font-size:.9rem" id="picked">Tap a square to see that day.</p>
-<h2>Where your attention went</h2><div class="split" id="split"></div><div class="legend" id="splitl"></div>
-${own ? ownHTML(own) : `<h2>Projects, last 30 days</h2><table id="projects"></table>
-<div id="imp" hidden><h2>Imported history (unverified)</h2><table id="imported"></table></div>
+<div class="tiles"><div class="box"><b id="today">–</b><span>today</span></div><div class="box"><b id="week">–</b><span id="weekd">last 7 days</span></div>
+<div class="box"><b id="streak">–</b><span id="streakd">day streak</span></div><div class="box"><b id="best">–</b><span id="bestd">best day</span></div></div>
+<h2>Last 6 months</h2><div class="box"><svg id="heat" role="img" aria-label="Attended time per day, last 6 months"></svg>
+<p class="soft" style="font-size:.9rem" id="picked">Tap a square to see that day.</p></div>
+<h2>Where your attention went</h2><div class="box"><div class="split" id="split"></div><div class="legend" id="splitl"></div></div>
+${own ? ownHTML(own) : `<h2>Projects, last 30 days</h2><div class="box"><table id="projects"></table></div>
+<div id="imp" hidden><h2>Imported history (unverified)</h2><div class="box"><table id="imported"></table></div></div>
 <p class="soft" style="margin-top:2rem;font-size:.95rem">Is this you? <a href="../auth/login?manage=1" rel="nofollow">Sign in to delete or block projects</a></p>`}
 <script>
 const handle=${h},tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",NS="http://www.w3.org/2000/svg";
