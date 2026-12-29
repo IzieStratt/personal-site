@@ -7,6 +7,7 @@ import { handleLostfm, syncLostfmSpotify } from './src/lostfm/lostfm.js'
 export { LostfmStore } from './src/lostfm/lostfm.js'
 import { handleBlogAdmin, BLOG_ADMIN_PATHS } from './src/blog/blog-admin.js'
 import { handleBlogMcp } from './src/blog/blog-mcp.js'
+import { withUnfurl } from './src/unfurl.js'
 import { handleAccount } from './src/account/account.js'
 import { handleMothball, mothballPath } from './src/mothball/mothball.js'
 import { handleStatus, runChecks } from './src/status/status-core.js'
@@ -112,6 +113,10 @@ async function proxyCaptchasolv(request, url, ctx) {
 
 const worker = {
   async fetch(request, env, ctx) {
+    return withUnfurl(request, await worker.route(request, env, ctx))
+  },
+
+  async route(request, env, ctx) {
     const url = new URL(request.url)
     // sdmp.izie.top is the main address for the Slack datamine pages; the long name redirects to it, keeping the path and query string
     // browsers fetch /favicon.ico unasked and refuse a favicon that redirects across origins, so the icon is served in place on both names
