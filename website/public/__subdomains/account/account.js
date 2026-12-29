@@ -362,7 +362,7 @@ async function connectedReturn() {
 }
 
 async function load() {
-  if (!window.PublicKeyCredential) say("this browser can't use passkeys, so it can't sign in here", true)
+  if (!window.PublicKeyCredential) $('no-passkeys').hidden = false // in the page, not a toast: it never goes away and would sit on the text
   if (claimId) {
     // peek first so a dead link says so right away
     try {
