@@ -93,7 +93,8 @@ nav a {
   display: block;
   padding: 0.35rem 0.7rem;
   border: 1px solid var(--fg);
-  border-radius: 999px;
+  /* not 999px: a label that wraps (watch, narrow phones) would turn into an oval that clips its own text */
+  border-radius: 1.2rem;
   color: var(--fg);
   text-decoration: none;
 }
