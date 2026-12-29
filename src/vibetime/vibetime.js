@@ -52,6 +52,7 @@ export class Vibetime extends DurableObject {
         project TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (user_id, source, date, project));
       CREATE TABLE IF NOT EXISTS removed_projects (user_id INTEGER NOT NULL, project TEXT NOT NULL,
         PRIMARY KEY (user_id, project));
+      CREATE TABLE IF NOT EXISTS board_hidden (user_id INTEGER PRIMARY KEY); -- listed unless in here
       CREATE TABLE IF NOT EXISTS sessions (sha TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
     `)
     this.sockets = new Map() // user_id -> Set<WebSocket>
@@ -97,7 +98,16 @@ export class Vibetime extends DurableObject {
       this.sql.exec('DELETE FROM sessions WHERE user_id = ?', user.id)
       return new Response(null, { status: 303, headers: { Location: back, 'Set-Cookie': 'vt_session=; Path=/vibetime/app; Max-Age=0' } })
     }
-    const project = String((await request.formData().catch(() => null))?.get('project') ?? '').trim()
+    const form = await request.formData().catch(() => null)
+    if (path === '/leaderboard/visibility') {
+      const show = form?.get('show')
+      if (show !== '0' && show !== '1') return fail(400, 'bad choice')
+      if (show === '1') this.sql.exec('DELETE FROM board_hidden WHERE user_id = ?', user.id)
+      else this.sql.exec('INSERT OR IGNORE INTO board_hidden(user_id) VALUES(?)', user.id)
+      this.board = null
+      return new Response(null, { status: 303, headers: { Location: `${back}#board` } })
+    }
+    const project = String(form?.get('project') ?? '').trim()
     if (!project || project.length > 200) return fail(400, 'bad project name')
     if (path === '/projects/unblock') {
       this.sql.exec('DELETE FROM removed_projects WHERE user_id = ? AND project = ?', user.id, project)
@@ -296,7 +306,7 @@ export class Vibetime extends DurableObject {
     const data = this.sql.exec(
       `SELECT u.handle, SUM(m.s) AS seconds FROM
          (SELECT user_id, minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE minute >= ? AND ${SHOWN} GROUP BY user_id, minute) m
-       JOIN users u ON u.id = m.user_id WHERE u.public = 1 GROUP BY u.id HAVING seconds >= 60
+       JOIN users u ON u.id = m.user_id WHERE u.public = 1 AND u.id NOT IN (SELECT user_id FROM board_hidden) GROUP BY u.id HAVING seconds >= 60
        ORDER BY seconds DESC, u.handle LIMIT 100`, since,
     ).toArray().map((r) => ({ handle: r.handle, seconds: r.seconds }))
     this.board = { at: t, data }
@@ -403,7 +413,7 @@ export class Vibetime extends DurableObject {
         return this.profilePage(user, owner)
       }
 
-      if (['/projects/delete', '/projects/block', '/projects/unblock', '/auth/logout'].includes(p) && method === 'POST') return this.manage(request, p)
+      if (['/projects/delete', '/projects/block', '/projects/unblock', '/leaderboard/visibility', '/auth/logout'].includes(p) && method === 'POST') return this.manage(request, p)
 
       // authed
       const user = await this.userByToken(request)
@@ -541,7 +551,8 @@ export class Vibetime extends DurableObject {
   }
 
   profilePage(user, owner) {
-    return new Response(profileHTML(user.handle, owner ? { projects: this.ownProjects(user.id), blocked: this.blockedProjects(user.id) } : null),
+    return new Response(profileHTML(user.handle, owner ? { projects: this.ownProjects(user.id), blocked: this.blockedProjects(user.id), public: !!user.public,
+      listed: !this.sql.exec('SELECT 1 FROM board_hidden WHERE user_id = ?', user.id).toArray().length } : null),
       { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' } })
   }
 }
@@ -628,7 +639,10 @@ ${rows.length ? `<div class="box" style="margin-top:1.5rem"><table>${list}</tabl
 }
 
 // The owner's own list, with a two-step delete that needs no script.
-function ownHTML({ projects, blocked }) {
+function ownHTML({ projects, blocked, public: isPublic, listed }) {
+  const status = !isPublic ? "Your profile is private, so you aren't on the leaderboard."
+    : listed ? 'Your name and last 7 days of time are on the leaderboard.' : "You're not on the leaderboard."
+  const board = `<h2 id="board">Leaderboard</h2><div class="box"><p>${status}</p><form class="add" method="post" action="../leaderboard/visibility"><input type="hidden" name="show" value="${listed ? 0 : 1}"><button>${listed ? 'Take me off the leaderboard' : 'Show me on the leaderboard'}</button></form></div>`
   const fmt = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}m` : `${m}m` }
   const rows = projects.map((p) => `<li><span class="name">${esc(p.project)}</span><span class="time">${p.tracked || !p.imported ? fmt(p.tracked) : ''}${p.imported ? `${p.tracked ? ' + ' : ''}${fmt(p.imported)} imported` : ''}</span>
 <details><summary><span class="ask">delete</span><span class="keep">keep it</span></summary><form method="post" action="../projects/delete"><input type="hidden" name="project" value="${esc(p.project)}">
@@ -637,6 +651,7 @@ function ownHTML({ projects, blocked }) {
 <h2 id="blocked">Blocked names</h2><div class="box"><p class="soft">These never show on your profile or the leaderboard, even if your computer keeps syncing them.</p>
 <form class="add" method="post" action="../projects/block"><input name="project" required maxlength="200" placeholder="project name" aria-label="Project name to block" autocomplete="off" autocapitalize="off"><button>Block</button></form>
 <ul class="own">${blocked.map((n) => `<li><span class="name">${esc(n)}</span><form method="post" action="../projects/unblock"><input type="hidden" name="project" value="${esc(n)}"><button class="plain">unblock</button></form></li>`).join('')}</ul></div>
+${board}
 <form method="post" action="../auth/logout" style="margin-top:1.5rem"><button class="plain">Sign out</button></form>`
 }
 
