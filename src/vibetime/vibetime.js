@@ -308,7 +308,7 @@ export class Vibetime extends DurableObject {
     const { s } = this.sql.exec(
       'SELECT COALESCE(SUM(s), 0) AS s FROM (SELECT MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? AND minute >= ? AND ' + SHOWN + ' GROUP BY minute)', user.id, since,
     ).toArray()[0]
-    return json({ schemaVersion: 1, label: 'vibetime', message: `${(s / 3600).toFixed(1)} h attended (30d)`, color: 'c2410c' },
+    return json({ schemaVersion: 1, label: 'vibetime', message: `${(s / 3600).toFixed(1)} h attended (30d)`, color: '9c2a86' },
       200, { 'cache-control': 'max-age=300' })
   }
 
@@ -598,7 +598,7 @@ function signInFailed(base, status, message, manage) {
 // Profile and leaderboard: same paper and xkcd font as sign-in, the orange accent for data, no boxed outlines.
 const PAGE_CSS = `${PAPER_CSS}
 :root{--accent:#c2410c;--soft:color-mix(in srgb,var(--fg) 62%,var(--bg))}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--accent:#fb923c}}:root[data-theme="dark"]{--accent:#fb923c}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--accent:#e374d6}}:root[data-theme="dark"]{--accent:#e374d6}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.15rem/1.5 "xkcd Script",cursive}
 main{width:min(42rem,calc(100% - 2.5rem));margin:4.5rem auto 3rem}
 h1{margin:0;font-size:2rem;line-height:1.25;font-weight:normal;overflow-wrap:anywhere}
