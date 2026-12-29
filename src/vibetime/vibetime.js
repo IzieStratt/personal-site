@@ -46,7 +46,13 @@ export class Vibetime extends DurableObject {
       CREATE INDEX IF NOT EXISTS minutes_user ON minutes(user_id, minute);
       CREATE TABLE IF NOT EXISTS imported (user_id INTEGER NOT NULL, source TEXT NOT NULL, date TEXT NOT NULL,
         project TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (user_id, source, date, project));
+      CREATE TABLE IF NOT EXISTS removed_projects (user_id INTEGER NOT NULL, project TEXT NOT NULL,
+        PRIMARY KEY (user_id, project));
     `)
+    // Projects an owner asked to have wiped. They're deleted here and ignored on later sync/import.
+    this.sql.exec("INSERT OR IGNORE INTO removed_projects SELECT id, 'Slack_Bot' FROM users WHERE handle = 'izie'")
+    for (const t of ['minutes', 'imported'])
+      this.sql.exec(`DELETE FROM ${t} WHERE (user_id, project) IN (SELECT user_id, project FROM removed_projects)`)
     this.sockets = new Map() // user_id -> Set<WebSocket>
     this.insCache = new Map() // `${uid}|${tz}` -> {at, data}; short-lived, bounds anon /insights cost
   }
@@ -99,6 +105,7 @@ export class Vibetime extends DurableObject {
       user.id, body.device, body.head, clamp(body.count, 0, 1e9), now.getTime())
     this.sql.exec('DELETE FROM commitments WHERE user_id = ? AND received_at < ?', user.id, now.getTime() - COMMITMENT_TTL_MS)
     const oldest = Math.floor((nowS - SYNC_WINDOW_MIN * 60) / 60) * 60
+    const removed = this.removedProjects(user.id)
     let accepted = 0, rejected = 0
     for (const m of minutes) {
       if (!m || typeof m !== 'object' || typeof m.project !== 'string' || !m.project || m.project.length > 200 ||
@@ -106,6 +113,7 @@ export class Vibetime extends DurableObject {
         rejected++
         continue
       }
+      if (removed.has(m.project)) continue
       const sec = clamp(m.seconds, 0, 60)
       // The three attention modes can't sum to more than the minute's real seconds (you can't be
       // hands-on and steering in the same second). Normalize an over-reported split down to sec.
@@ -125,6 +133,10 @@ export class Vibetime extends DurableObject {
     this.invalidate(user.id)
     this.notify(user.id)
     return json({ accepted, rejected })
+  }
+
+  removedProjects(uid) {
+    return new Set(this.sql.exec('SELECT project FROM removed_projects WHERE user_id = ?', uid).toArray().map((r) => r.project))
   }
 
   // ---- stats / insights (cross-device merge, at most 60s per minute)
@@ -224,11 +236,13 @@ export class Vibetime extends DurableObject {
     if (!body || !/^[a-z0-9_-]{2,32}$/.test(body.source || '')) return fail(400, 'bad source')
     const days = Array.isArray(body.days) ? body.days : []
     if (days.length > MAX_IMPORT_DAYS) return fail(413, 'too many days in one import')
+    const removed = this.removedProjects(user.id)
     let ok = 0, bad = 0
     for (const d of days) {
       const sec = Math.floor(Number(d && d.seconds))
       if (!d || !validDate(d.date) || typeof d.project !== 'string' || !d.project || d.project.length > 200 ||
           !Number.isFinite(sec) || sec <= 0) { bad++; continue }
+      if (removed.has(d.project)) continue
       this.sql.exec('INSERT INTO imported(user_id, source, date, project, seconds) VALUES(?,?,?,?,?) ON CONFLICT(user_id, source, date, project) DO UPDATE SET seconds = excluded.seconds',
         user.id, body.source, d.date, d.project, Math.min(sec, DAY))
       ok++
