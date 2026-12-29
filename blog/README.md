@@ -82,3 +82,9 @@ One-time setup (until it's done the comment box says comments aren't available):
     # on a fresh account:  head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 25 | wrangler secret put COMMENT_SALT
 
 To try it locally without touching Cloudflare, see `COMMENTS_LOCAL`, `COMMENTS_WRANGLER_CONFIG` and `COMMENTS_API` in `comments-admin.js` and `server.js`.
+
+## Agent access (MCP, read-only)
+
+`https://blog.izie.top/mcp` lists and reads drafts (`list_drafts`, `read_draft`). It needs a bearer token; see `src/blog/blog-mcp.js`.
+
+    claude mcp add --transport http izie-blog https://blog.izie.top/mcp --header "Authorization: Bearer $BLOG_MCP_TOKEN"
