@@ -6,6 +6,7 @@ import { handleQuicklinks } from './src/quicklinks/quicklinks.js'
 import { handleLostfm, syncLostfmSpotify } from './src/lostfm/lostfm.js'
 export { LostfmStore } from './src/lostfm/lostfm.js'
 import { handleBlogAdmin, BLOG_ADMIN_PATHS } from './src/blog/blog-admin.js'
+import { handleBlogMcp } from './src/blog/blog-mcp.js'
 import { handleAccount } from './src/account/account.js'
 import { handleMothball, mothballPath } from './src/mothball/mothball.js'
 import { handleStatus, runChecks } from './src/status/status-core.js'
@@ -177,6 +178,8 @@ const worker = {
     if (url.hostname === 'vs.izie.top' && url.pathname.startsWith('/slack/hmojis/')) {
       return handleHmoji(request, env, ctx, url.pathname)
     }
+    // read-only draft access for agents (bearer token; see src/blog/blog-mcp.js)
+    if (url.hostname === 'blog.izie.top' && url.pathname === '/mcp') return handleBlogMcp(request, env)
     // the blog editor and comment moderation (passkey sign-in; see src/blog/blog-admin.js)
     if (url.hostname === 'blog.izie.top' && BLOG_ADMIN_PATHS(url.pathname)) return handleBlogAdmin(request, env, url)
     // izie accounts (passkeys, domain verification, linked services; see src/account/account.js)
