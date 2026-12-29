@@ -8,6 +8,7 @@ export { LostfmStore } from './src/lostfm/lostfm.js'
 import { handleBlogAdmin, BLOG_ADMIN_PATHS } from './src/blog/blog-admin.js'
 import { handleBlogMcp } from './src/blog/blog-mcp.js'
 import { withUnfurl } from './src/unfurl.js'
+import { handleRetro, isRetroFilePath } from './src/retro/retro.js'
 import { handleAccount } from './src/account/account.js'
 import { handleMothball, mothballPath } from './src/mothball/mothball.js'
 import { handleStatus, runChecks } from './src/status/status-core.js'
@@ -118,6 +119,9 @@ const worker = {
 
   async route(request, env, ctx) {
     const url = new URL(request.url)
+    // retro.izie.top is private (src/retro): its files sit in the public assets folder, so it is handled before any other route
+    if (isRetroFilePath(url.pathname)) return new Response('Not Found', { status: 404 })
+    if (url.hostname === 'retro.izie.top' && !url.pathname.startsWith('/cdn/') && url.pathname !== '/favicon.svg') return handleRetro(request, env, url)
     // sdmp.izie.top is the main address for the Slack datamine pages; the long name redirects to it, keeping the path and query string
     // browsers fetch /favicon.ico unasked and refuse a favicon that redirects across origins, so the icon is served in place on both names
     if (url.pathname === '/favicon.ico') url.pathname = '/favicon.svg'
