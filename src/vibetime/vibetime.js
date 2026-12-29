@@ -11,6 +11,7 @@ const MAX_IMPORT_DAYS = 5000 // per /import request
 const MAX_SOCKETS_PER_USER = 20
 const COMMITMENT_TTL_MS = 7 * 86400000
 const DAY = 86400
+const HEAT_DAYS = 182
 
 const json = (v, status = 200, headers = {}) =>
   new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -193,18 +194,68 @@ export class Vibetime extends DurableObject {
       days.push(day)
       if (day.seconds > best.seconds) best = day
     }
-    const [current, longest] = streaks(days)
+    const all = this.allDays(user.id, loc, today)
+    const [current, longest] = streaks(all)
+    for (const d of all) if (d.seconds > best.seconds) best = d
     const projects = {}
     for (const [p, f] of frac) projects[p] = Math.round(f)
     const imp = this.importedTotals(user.id)
     return {
-      handle: user.handle, days, current_streak: current, longest_streak: longest, projects,
+      handle: user.handle, days, heat: all.slice(-HEAT_DAYS), current_streak: current, longest_streak: longest, projects,
       prompts, ai_lines: aiLines, human_edits: humanEdits,
       prompts_per_hour: total > 0 ? prompts / (total / 3600) : 0, best_day: best,
       week_seconds: week, prev_week_seconds: prevWeek,
       hands_on_seconds: hands, steering_seconds: steer, watching_seconds: watch,
       imported: imp.byProject, imported_seconds: imp.total,
     }
+  }
+
+  // Every local day from the first tracked minute (at least HEAT_DAYS of them), oldest first.
+  allDays(uid, loc, today) {
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: loc, year: 'numeric', month: '2-digit', day: '2-digit' })
+    const byDay = new Map()
+    let first = today - (HEAT_DAYS - 1) * 86400000
+    // 15-minute buckets: every real UTC offset is a multiple of 15 minutes, so a bucket never straddles a day.
+    for (const r of this.sql.exec(
+      'SELECT minute / 900 AS q, SUM(s) AS s FROM (SELECT minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? GROUP BY minute) GROUP BY q', uid,
+    ).toArray()) {
+      const ms = r.q * 900000
+      first = Math.min(first, ms)
+      const key = day.format(ms)
+      byDay.set(key, (byDay.get(key) || 0) + r.s)
+    }
+    // step through noon UTC so DST never skips or repeats a date
+    const end = Date.parse(day.format(today + 43200000) + 'T12:00:00Z')
+    const out = []
+    for (let t = Date.parse(day.format(first) + 'T12:00:00Z'); t <= end; t += 86400000) {
+      const date = new Date(t).toISOString().slice(0, 10)
+      out.push({ date, seconds: byDay.get(date) || 0 })
+    }
+    return out
+  }
+
+  // ---- public leaderboard and README badge (public profiles only; imported history never counts)
+  leaderboard() {
+    const t = Date.now()
+    if (this.board && t - this.board.at < 60000) return this.board.data
+    const since = Math.floor(this.now() / 1000) - 7 * DAY
+    const data = this.sql.exec(
+      `SELECT u.handle, SUM(m.s) AS seconds FROM
+         (SELECT user_id, minute, MIN(60, SUM(seconds)) AS s FROM minutes WHERE minute >= ? GROUP BY user_id, minute) m
+       JOIN users u ON u.id = m.user_id WHERE u.public = 1 GROUP BY u.id HAVING seconds >= 60
+       ORDER BY seconds DESC, u.handle LIMIT 100`, since,
+    ).toArray().map((r) => ({ handle: r.handle, seconds: r.seconds }))
+    this.board = { at: t, data }
+    return data
+  }
+
+  badge(user) {
+    const since = Math.floor(this.now() / 1000) - 30 * DAY
+    const { s } = this.sql.exec(
+      'SELECT COALESCE(SUM(s), 0) AS s FROM (SELECT MIN(60, SUM(seconds)) AS s FROM minutes WHERE user_id = ? AND minute >= ? GROUP BY minute)', user.id, since,
+    ).toArray()[0]
+    return json({ schemaVersion: 1, label: 'vibetime', message: `${(s / 3600).toFixed(1)} h attended (30d)`, color: 'e374d6' },
+      200, { 'cache-control': 'max-age=300' })
   }
 
   cachedInsights(user, loc) {
@@ -275,13 +326,17 @@ export class Vibetime extends DurableObject {
       if (p === '/auth/login' && method === 'GET') return this.oauthStart(url)
       if (p === '/auth/callback' && method === 'GET') return this.oauthCallback(request, url)
 
+      if (p === '/leaderboard' && method === 'GET')
+        return new Response(leaderboardHTML(this.leaderboard()), { headers: { 'content-type': 'text/html; charset=utf-8' } })
+
       let m
-      if ((m = p.match(/^\/api\/v1\/users\/([^/]+)\/(stats|insights|live)$/))) {
+      if ((m = p.match(/^\/api\/v1\/users\/([^/]+)\/(stats|insights|live|badge\.json)$/))) {
         let h; try { h = decodeURIComponent(m[1]) } catch { return fail(404, 'no such public user') }
         const user = this.userByHandle(h)
         if (!user || !user.public) return fail(404, 'no such public user')
         const loc = url.searchParams.get('tz') || 'UTC'
         if (!validTZ(loc)) return fail(400, 'unknown time zone')
+        if (m[2] === 'badge.json') return this.badge(user)
         if (m[2] === 'live') return this.live(request, user)
         const ins = this.cachedInsights(user, loc)
         return m[2] === 'stats'
@@ -310,6 +365,7 @@ export class Vibetime extends DurableObject {
         const b = await request.json().catch(() => ({}))
         if (typeof b.public === 'boolean') {
           this.sql.exec('UPDATE users SET public = ? WHERE id = ?', b.public ? 1 : 0, user.id)
+          this.board = null
           if (!b.public) {
             const set = this.sockets.get(user.id)
             if (set) { for (const ws of set) { try { ws.close(1000, 'now private') } catch {} } this.sockets.delete(user.id) }
@@ -427,13 +483,15 @@ export class Vibetime extends DurableObject {
 // ---- helpers (pure) live in vibetime-core.js
 const TOGGLE_CSS = `.theme-toggle{position:absolute;top:.4rem;right:.75rem;z-index:1;padding:6px;border:0;background:none;color:var(--fg);font:inherit;font-size:1rem;cursor:pointer}.theme-face{display:inline-flex;align-items:center;gap:.45rem;padding:.25rem .7rem .25rem .5rem;border:2px solid var(--fg);border-radius:.75rem;background:var(--bg);transition:transform .15s,background-color .15s,color .15s}.theme-toggle:hover .theme-face,.theme-toggle:focus-visible .theme-face{background:var(--fg);color:var(--bg);transform:translateY(-2px) rotate(-1deg)}.theme-icon{display:block;width:1.15rem;height:1.15rem;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}@media(prefers-reduced-motion:reduce){.theme-face{transition:none}.theme-toggle:hover .theme-face,.theme-toggle:focus-visible .theme-face{transform:none}}`
 // shared by the signed-in page and its error page
+const PAPER_CSS = `@font-face{font-family:"xkcd Script";src:url("/cdn/fonts/xkcd-script-latin.woff2") format("woff2");font-display:swap}
+:root{color-scheme:light;--bg:#fffdf7;--fg:#222;--code-bg:#eee9dc;--code-fg:#594733;--link:#0000ee}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}`
+
 function authPage(body) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>vibetime login</title><script src="/cdn/theme.js"></script><style>
-@font-face{font-family:"xkcd Script";src:url("/cdn/fonts/xkcd-script-latin.woff2") format("woff2");font-display:swap}
-:root{color-scheme:light;--bg:#fffdf7;--fg:#222;--code-bg:#eee9dc;--code-fg:#594733;--link:#0000ee}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a17;--fg:#ece6d8;--code-bg:#2e2b25;--code-fg:#dcc6a6;--link:#8fb3e6}
+${PAPER_CSS}
 body{margin:0;background:var(--bg);color:var(--fg);font:1.25rem/1.5 "xkcd Script",cursive}
 main{width:min(42rem,calc(100% - 3rem));margin:4.5rem auto 3rem}
 h1{margin:0 0 .5rem;font-size:2rem;line-height:1.25;font-weight:normal;overflow-wrap:anywhere}
@@ -471,54 +529,81 @@ function signInFailed(base, status, message) {
   return new Response(authPage(`<h1>Not signed in</h1><p>${esc(message)}</p><a href="${esc(base)}/auth/login">Try again</a>`),
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
 }
+// Profile and leaderboard: same paper and xkcd font as sign-in, pink for data, no boxed outlines.
+const PAGE_CSS = `${PAPER_CSS}
+:root{--pink:#e374d6;--soft:color-mix(in srgb,var(--fg) 62%,var(--bg))}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.15rem/1.5 "xkcd Script",cursive}
+main{width:min(42rem,calc(100% - 2.5rem));margin:4.5rem auto 3rem}
+h1{margin:0;font-size:2rem;line-height:1.25;font-weight:normal;overflow-wrap:anywhere}
+h2{margin:2.25rem 0 .5rem;font-size:1.3rem;font-weight:normal}
+p{margin:.25rem 0}a{color:var(--link)}.soft{color:var(--soft)}
+table{width:100%;border-collapse:collapse}td{padding:.3rem 0;overflow-wrap:anywhere}td:last-child{text-align:right;white-space:nowrap;padding-left:1rem;font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:auto}
+${TOGGLE_CSS}`
+
+const FMT_JS = `const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+"h "+m+"m":m+"m"};`
+
+function page(title, css, body) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><script src="/cdn/theme.js"></script><style>${PAGE_CSS}${css}</style></head><body><main>${body}</main></body></html>`
+}
+
+function leaderboardHTML(rows) {
+  const fmt = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}h ${m}m` : `${m}m` }
+  const max = rows[0]?.seconds || 1
+  const list = rows.map((r, i) => `<tr><td class="n soft">${i + 1}</td><td><a href="u/${encodeURIComponent(r.handle)}">${esc(r.handle)}</a><i style="width:${Math.max(1, Math.round(r.seconds / max * 100))}%"></i></td><td>${fmt(r.seconds)}</td></tr>`).join('')
+  return page('vibetime leaderboard',
+    `td{vertical-align:top;padding:.45rem 0}td.n{width:2.5rem}td i{display:block;height:.4rem;border-radius:.2rem;background:var(--pink)}`,
+    `<h1>Leaderboard</h1><p class="soft">Attended time building with AI, last 7 days. Imported history doesn't count.</p>
+${rows.length ? `<table style="margin-top:1.5rem">${list}</table>` : '<p style="margin-top:1.5rem">Nobody has tracked any time this week yet.</p>'}`)
+}
+
 function profileHTML(handle) {
   const h = JSON.stringify(handle).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(handle)} on vibetime</title><script src="/cdn/theme.js"></script><style>
-:root{color-scheme:light;--bg:#fbfaf7;--fg:#1d1b18;--muted:#6d665c;--line:#e6e1d8;--bar:#c2410c;--bar-dim:#f1dccf;--card:#fff;--m0:#c2410c;--m1:#2563eb;--m2:#a8a29e}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#151412;--fg:#ece8e1;--muted:#a39b8f;--line:#2d2a26;--bar:#fb923c;--bar-dim:#3a2a20;--card:#1d1c19;--m0:#fb923c;--m1:#60a5fa;--m2:#78716c}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#151412;--fg:#ece8e1;--muted:#a39b8f;--line:#2d2a26;--bar:#fb923c;--bar-dim:#3a2a20;--card:#1d1c19;--m0:#fb923c;--m1:#60a5fa;--m2:#78716c}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-main{max-width:720px;margin:0 auto;padding:32px 16px}h1{margin:0 0 4px}h2{font-size:15px;color:var(--muted);margin:28px 0 8px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile span{color:var(--muted);font-size:13px}
-.chart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}svg{display:block;width:100%;height:auto}
-table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
-.split{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line)}.split i{display:block;height:100%}
-.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:13px;color:var(--muted)}.legend s{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;text-decoration:none}
-.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bar);margin-right:6px}
-${TOGGLE_CSS}</style></head><body><main>
-<h1 id="h"></h1><p style="color:var(--muted)"><span class="live"></span>Attended time building with AI. Updates live.</p>
-<div class="tiles"><div class="tile"><b id="today">–</b><span>today</span></div><div class="tile"><b id="week">–</b><span id="weekd">last 7 days</span></div>
-<div class="tile"><b id="streak">–</b><span id="streakd">day streak</span></div><div class="tile"><b id="best">–</b><span id="bestd">best day</span></div></div>
-<h2>Where your attention went</h2><div class="chart"><div class="split" id="split"></div><div class="legend" id="splitl"></div></div>
-<h2>Last 30 days</h2><div class="chart"><svg id="bars" viewBox="0 0 300 80" role="img" aria-label="Attended time per day"></svg></div>
-<h2>Projects</h2><table id="projects"></table>
+  return page(`${esc(handle)} on vibetime`, `
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-top:1.75rem}
+.tiles b{display:block;font-size:1.8rem;line-height:1.3;font-weight:normal;white-space:nowrap}.tiles span{display:block;font-size:.9rem;color:var(--soft)}
+@media(max-width:560px){.tiles{grid-template-columns:repeat(2,1fr)}}
+.split{display:flex;height:.9rem;border-radius:.45rem;overflow:hidden;background:var(--code-bg)}.split i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;margin-top:.5rem;font-size:.95rem}.legend s{display:inline-block;width:.7rem;height:.7rem;border-radius:.2rem;margin-right:.4rem;text-decoration:none}
+:root{--m0:var(--pink);--m1:color-mix(in srgb,var(--pink) 55%,var(--fg));--m2:color-mix(in srgb,var(--pink) 40%,var(--bg))}
+rect.c0{fill:var(--code-bg)}rect.c1{fill:color-mix(in srgb,var(--pink) 30%,var(--bg))}rect.c2{fill:color-mix(in srgb,var(--pink) 60%,var(--bg))}rect.c3{fill:var(--pink)}rect.c4{fill:color-mix(in srgb,var(--pink) 70%,var(--fg))}
+.live{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--pink);margin-right:.45rem}`,
+    `<h1 id="h">${esc(handle)}</h1><p class="soft"><span class="live"></span>Attended time building with AI. Updates live. <a href="../leaderboard">Leaderboard</a></p>
+<div class="tiles"><div><b id="today">–</b><span>today</span></div><div><b id="week">–</b><span id="weekd">last 7 days</span></div>
+<div><b id="streak">–</b><span id="streakd">day streak</span></div><div><b id="best">–</b><span id="bestd">best day</span></div></div>
+<h2>Last 6 months</h2><svg id="heat" role="img" aria-label="Attended time per day, last 6 months"></svg>
+<p class="soft" style="font-size:.9rem" id="picked">Tap a square to see that day.</p>
+<h2>Where your attention went</h2><div class="split" id="split"></div><div class="legend" id="splitl"></div>
+<h2>Projects, last 30 days</h2><table id="projects"></table>
 <div id="imp" hidden><h2>Imported history (unverified)</h2><table id="imported"></table></div>
-</main><script>
+<script>
 const handle=${h},tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",NS="http://www.w3.org/2000/svg";
-const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+"h "+m+"m":m+"m"};
+${FMT_JS}
 const set=(id,v)=>document.getElementById(id).textContent=v;
-function bars(days){const svg=document.getElementById("bars");svg.replaceChildren();const max=Math.max(3600,...days.map(d=>d.seconds)),w=300/days.length;
- days.forEach((d,i)=>{const h=Math.max(d.seconds?2:0,d.seconds/max*76),r=document.createElementNS(NS,"rect");
- r.setAttribute("x",w*i+1);r.setAttribute("width",w-2);r.setAttribute("y",80-h);r.setAttribute("height",h);r.setAttribute("rx",1.5);
- r.setAttribute("fill",d.seconds>=900?"var(--bar)":"var(--bar-dim)");const t=document.createElementNS(NS,"title");t.textContent=d.date+": "+fmt(d.seconds);r.append(t);svg.append(r)})}
-function render(s){document.title=handle+" on vibetime";set("h",handle);const today=s.days[s.days.length-1];
+function heat(days){const svg=document.getElementById("heat");svg.replaceChildren();const off=new Date(days[0].date+"T12:00:00Z").getUTCDay();
+ svg.setAttribute("viewBox","0 0 "+(Math.ceil((days.length+off)/7)*12-2)+" 82");
+ days.forEach((d,i)=>{const n=i+off,r=document.createElementNS(NS,"rect"),s=d.seconds,label=d.date+": "+fmt(s);
+ r.setAttribute("x",Math.floor(n/7)*12);r.setAttribute("y",n%7*12);r.setAttribute("width",10);r.setAttribute("height",10);r.setAttribute("rx",2);
+ r.setAttribute("class","c"+(s<60?0:s<900?1:s<3600?2:s<10800?3:4));r.onclick=()=>set("picked",label);
+ const t=document.createElementNS(NS,"title");t.textContent=label;r.append(t);svg.append(r)})}
+function rows(id,obj){const t=document.getElementById(id);t.replaceChildren();const list=Object.entries(obj).sort((a,b)=>b[1]-a[1]);
+ list.forEach(([p,sec])=>{const r=t.insertRow();r.insertCell().textContent=p;r.insertCell().textContent=fmt(sec)});return list.length}
+function render(s){const today=s.days[s.days.length-1];
  set("today",fmt(today.seconds));set("week",fmt(s.week_seconds));const diff=s.week_seconds-s.prev_week_seconds;
- set("weekd",s.prev_week_seconds?(diff>=0?"▲ ":"▼ ")+fmt(Math.abs(diff))+" vs week before":"last 7 days");
- set("streak",s.current_streak);set("streakd","day streak · best "+s.longest_streak);
- set("best",fmt(s.best_day.seconds));set("bestd",s.best_day.seconds?"best day · "+s.best_day.date.slice(5):"best day");
+ set("weekd",s.prev_week_seconds?(diff>=0?"up ":"down ")+fmt(Math.abs(diff))+" on last week":"last 7 days");
+ set("streak",s.current_streak);set("streakd","day streak, best "+s.longest_streak);
+ set("best",fmt(s.best_day.seconds));set("bestd",s.best_day.seconds?"best day, "+s.best_day.date:"best day");
+ heat(s.heat);
  const modes=[["hands-on",s.hands_on_seconds,"--m0"],["steering the AI",s.steering_seconds,"--m1"],["watching the agent",s.watching_seconds,"--m2"]];
  const mt=modes.reduce((a,m)=>a+m[1],0),sp=document.getElementById("split"),sl=document.getElementById("splitl");sp.replaceChildren();sl.replaceChildren();
  modes.forEach(([name,sec,v])=>{const pct=mt?Math.round(sec/mt*100):0,seg=document.createElement("i");seg.style.width=pct+"%";seg.style.background="var("+v+")";seg.title=name+": "+fmt(sec);sp.append(seg);
- const l=document.createElement("span"),sw=document.createElement("s"),b=document.createElement("b");sw.style.background="var("+v+")";b.textContent=pct+"%";l.append(sw,b," "+name);sl.append(l)});
- bars(s.days);const t=document.getElementById("projects");t.replaceChildren();
- Object.entries(s.projects).sort((a,b)=>b[1]-a[1]).forEach(([p,sec])=>{const r=t.insertRow();r.insertCell().textContent=p;r.insertCell().textContent=fmt(sec)});
- const imp=Object.entries(s.imported||{});document.getElementById("imp").hidden=!imp.length;const it=document.getElementById("imported");it.replaceChildren();
- imp.sort((a,b)=>b[1]-a[1]).forEach(([p,sec])=>{const r=it.insertRow();r.insertCell().textContent=p;r.insertCell().textContent=fmt(sec)})}
+ const l=document.createElement("span"),sw=document.createElement("s");sw.style.background="var("+v+")";l.append(sw,pct+"% "+name);sl.append(l)});
+ rows("projects",s.projects);document.getElementById("imp").hidden=!rows("imported",s.imported||{})}
 async function poll(){try{const r=await fetch("/vibetime/app/api/v1/users/"+encodeURIComponent(handle)+"/insights?tz="+encodeURIComponent(tz));if(r.ok)render(await r.json())}catch{}}
 poll();
-try{const ws=new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host+"/vibetime/app/api/v1/users/"+encodeURIComponent(handle)+"/live");ws.onmessage=e=>render(JSON.parse(e.data));ws.onclose=()=>setInterval(poll,15000)}catch{setInterval(poll,15000)}
-</script></body></html>`
+// the socket only says "something changed": its payload is in UTC, so refetch in the viewer's time zone
+let slow;const fallback=()=>slow||(slow=setInterval(poll,15000));
+try{const ws=new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host+"/vibetime/app/api/v1/users/"+encodeURIComponent(handle)+"/live");let first=true;ws.onmessage=()=>{if(first){first=false;return}poll()};ws.onclose=fallback}catch{fallback()}
+</script>`)
 }
