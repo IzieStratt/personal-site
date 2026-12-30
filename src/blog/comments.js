@@ -1,5 +1,5 @@
 // Comments for the blog (blog.izie.top). Stored in D1 (binding COMMENTS); see blog/schema.sql.
-// Public API only: read approved comments, add one. Moderation lives in the blog editor (src/blog/blog-admin.js),
+// Public API: read approved comments, add comments, and let authors delete their own. Moderation lives in the blog editor (src/blog/blog-admin.js),
 // behind a passkey sign-in, so there are no admin endpoints here.
 // Signed-in izie accounts (src/account/account.js) comment as themselves. A domain verified by an account can only be used
 // by that account, and the blog can be set to take comments only from verified accounts (settings key 'who').
@@ -56,6 +56,16 @@ async function hashIp(request, env) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+function newDeleteToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+async function digestToken(token) {
+  const bytes = new TextEncoder().encode(token)
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 export async function handleComments(request, env, url) {
   const db = env.COMMENTS
   if (!db) return json({ error: 'comments are not set up yet' }, 503)
@@ -69,9 +79,24 @@ export async function handleComments(request, env, url) {
     const [whoCan, me] = await Promise.all([who(db), viewer(request, env)])
     if (shown === 'off') return json({ mode: 'off', who: whoCan, viewer: me, comments: [] })
     const { results } = await db
-      .prepare("SELECT c.id, c.parent, c.name, c.site, c.body, c.created, a.handle AS account FROM comments c LEFT JOIN accounts a ON a.id = c.account_id WHERE c.post = ? AND c.status = 'approved' ORDER BY c.created, c.id")
+      .prepare("SELECT c.id, c.parent, c.name, c.site, c.body, c.created, c.status, a.handle AS account FROM comments c LEFT JOIN accounts a ON a.id = c.account_id WHERE c.post = ? AND c.status IN ('approved', 'deleted') ORDER BY c.created, c.id")
       .bind(post).all()
     return json({ mode: shown, who: whoCan, viewer: me, comments: results })
+  }
+
+  if (request.method === 'DELETE') {
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'bad origin' }, 403)
+    let input
+    try { input = await request.json() } catch { return json({ error: 'bad json' }, 400) }
+    const id = Number(input?.id)
+    if (!Number.isSafeInteger(id) || id < 1) return json({ error: 'bad comment' }, 400)
+    const token = typeof input?.token === 'string' && input.token.length <= 128 ? input.token : ''
+    const account = await currentAccount(request, env)
+    const tokenHash = token ? await digestToken(token) : null
+    const result = await db.prepare("UPDATE comments SET status = 'deleted', name = 'deleted', site = NULL, email = NULL, body = '', ip_hash = NULL, account_id = NULL, delete_token_hash = NULL WHERE id = ? AND status != 'deleted' AND ((? IS NOT NULL AND account_id = ?) OR (? IS NOT NULL AND delete_token_hash = ?))")
+      .bind(id, account?.id ?? null, account?.id ?? null, tokenHash, tokenHash).run()
+    if (!result.meta?.changes) return json({ error: 'that comment is gone, or it is not yours' }, 404)
+    return json({ ok: true })
   }
 
   if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405)
@@ -158,8 +183,10 @@ export async function handleComments(request, env, url) {
   }
 
   const status = current === 'open' ? 'approved' : 'pending'
-  await db
-    .prepare('INSERT INTO comments (post, parent, name, site, email, body, status, created, ip_hash, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(post, parent, name, site, email, body, status, now.toISOString(), ip, account?.id ?? null).run()
-  return json({ ok: true, status })
+  const deleteToken = newDeleteToken()
+  const deleteTokenHash = await digestToken(deleteToken)
+  const inserted = await db
+    .prepare('INSERT INTO comments (post, parent, name, site, email, body, status, created, ip_hash, account_id, delete_token_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+    .bind(post, parent, name, site, email, body, status, now.toISOString(), ip, account?.id ?? null, deleteTokenHash).first()
+  return json({ ok: true, status, id: inserted.id, deleteToken })
 }
