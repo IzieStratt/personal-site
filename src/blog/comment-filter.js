@@ -12,10 +12,12 @@ const stretch = (word) => word.replace(/(.)\1*/g, (run, c) => `${c}{${run.length
 const rule = (stems, before, after) => new RegExp(`^${before}(?:${words(stems).map(stretch).join('|')})${after}$`)
 const BLOCKED = [
   // slurs
-  rule('avttre avttn snttbg snt genaal ergneq xvxr puvax fcvp jrgonpx tbbx pbba', '', '(?:s|f)?'),
+  rule('avttre avttn snttbg snt genaal ergneq xvxr puvax fcvp jrgonpx tbbx pbba sttbg', '', '(?:s|f)?'),
   rule('ergneqrq snttbgl', '', ''),
 ]
 const PHRASES = [/\bkys\b/, /\bkill (?:yo)?ur ?self\b/]
+// Catch the specific split-prefix evasion without joining arbitrary neighboring words.
+const SPLIT_PREFIX_SLUR = new RegExp(`(?:^|[^a-z])f[\\s.\\-_*]+(?:${words('nttbg').map(stretch).join('|')})(?=$|[^a-z])`)
 
 // lowercase, strip accents and invisible characters, undo leetspeak and spacing used to evade slur checks
 function normalize(text) {
@@ -34,7 +36,7 @@ export function hasBlockedPhrase(text) {
 
 export function hasBlockedWord(text) {
   const clean = normalize(text)
-  return clean.split(/[^a-z]+/).some((w) => BLOCKED.some((r) => r.test(w)))
+  return clean.split(/[^a-z]+/).some((w) => BLOCKED.some((r) => r.test(w))) || SPLIT_PREFIX_SLUR.test(clean)
 }
 
 function languageProblem(text, subject) {
