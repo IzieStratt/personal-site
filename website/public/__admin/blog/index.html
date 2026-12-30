@@ -101,7 +101,7 @@
 
       <section id="signin" aria-labelledby="signin-title" hidden>
         <h2 id="signin-title">sign in</h2>
-        <p class="hint">only the izie account can write here. <a href="https://account.izie.top/?next=https%3A%2F%2Fblog.izie.top%2Fadmin%2F">sign in with the izie account</a>.</p>
+        <p class="hint"><a href="https://account.izie.top/?next=https%3A%2F%2Fblog.izie.top%2Fadmin%2F">sign in with the izie account</a>.</p>
         <p class="comment-status" id="signin-status" role="status"></p>
       </section>
 
@@ -125,11 +125,11 @@
           <label><input type="radio" name="post-comments" value="locked"><span>locked</span></label>
           <label><input type="radio" name="post-comments" value="off"><span>off</span></label>
         </fieldset>
-        <p class="hint" id="post-comments-hint">follows the blog-wide setting below. "on" takes comments even when the blog is off (they wait for you to approve them), "locked" keeps the ones already there but takes no more, "off" hides the comment section.</p>
+        <p class="hint" id="post-comments-hint">"on" also takes comments when the blog is off (held for approval). "locked" keeps old ones, takes no new. "off" hides them.</p>
         </div>
         <details class="help">
           <summary>drafts, link archiving and nutshell</summary>
-          <p class="hint">drafts and their files are private until you publish: only you can read them.</p>
+          <p class="hint">drafts are private until published.</p>
         <p class="hint">
           links to other sites are archived to the cdn when you save, and show up as a small <sup>archive</sup> next to them.
           for <a href="https://ncase.me/nutshell/" target="_blank" rel="noreferrer">nutshell</a>, start the link text with a colon:
@@ -168,7 +168,7 @@
         <label><input type="radio" name="who" value="anyone"><span>anyone</span></label>
         <label><input type="radio" name="who" value="verified"><span>verified accounts only</span></label>
       </fieldset>
-      <p class="hint">verified = an <a href="https://account.izie.top/" target="_blank">izie account</a> with a proven domain or a linked Hack Club account, or one you verified by hand below. a verified domain can only ever be used by its account, whichever is picked.</p>
+      <p class="hint">verified = an <a href="https://account.izie.top/" target="_blank">izie account</a> with a proven domain, linked Hack Club, or verified by you below.</p>
       <p id="comments-status" role="status" class="hint"></p>
       <ol class="moderation" id="moderation"></ol>
 

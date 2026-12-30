@@ -590,7 +590,7 @@ ${TOGGLE_CSS}</style>
 // copy and check are Slack's glyphs, from sdmp.izie.top/icons
 function tokenPage(handle, base, tok) {
   return authPage(`<h1>Signed in as ${esc(handle)}</h1>
-<p>Copy this and paste it where <code>vibetime init</code> is waiting in your terminal, or run it on its own.</p>
+<p>Paste this where <code>vibetime init</code> is waiting, or run it.</p>
 <div class="box"><button type="button" id="copy" aria-label="Copy command" title="Copy"><svg class="i-copy" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M16.25 3a.75.75 0 0 1 .75.75v8.5a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 7.75 3zm0 11.5a2.25 2.25 0 0 0 2.25-2.25v-8.5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 5.5 3.75v8.5a2.25 2.25 0 0 0 2.25 2.25zM1.5 7.75v8.5a2.25 2.25 0 0 0 2.25 2.25h8.5a2.25 2.25 0 0 0 2.25-2.25V16H13v.25a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 3.75 7H4V5.5h-.25A2.25 2.25 0 0 0 1.5 7.75" clip-rule="evenodd"/></svg><svg class="i-done" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M16.177 3.766a.75.75 0 0 1 1.146.968l-9.72 11.5-.06.063a.75.75 0 0 1-1.13-.121L2.633 10.7a.75.75 0 0 1 1.234-.852l3.223 4.669z"/></svg></button><span id="status" class="sr" role="status"></span><code id="cmd"><span class="g"><span class="f">vibetime login</span></span> <span class="g"><span class="f">-server</span> ${esc(base)}</span> <span class="g"><span class="f">-token</span> ${esc(tok)}</span></code></div>
 <p>For another computer, run the same command there. Keep it private: signing in again makes a new token and turns this one off.</p>
 <a href="${esc(base)}/u/${esc(handle)}">Your public profile</a>
@@ -634,7 +634,7 @@ function leaderboardHTML(rows) {
   const list = rows.map((r, i) => `<tr><td class="n soft">${i + 1}</td><td><a href="u/${encodeURIComponent(r.handle)}">${esc(r.handle)}</a><i style="width:${Math.max(1, Math.round(r.seconds / max * 100))}%"></i></td><td>${fmt(r.seconds)}</td></tr>`).join('')
   return page('vibetime leaderboard',
     `td{vertical-align:top;padding:.45rem 0}td.n{width:2.5rem}td i{display:block;height:.4rem;border-radius:.2rem;background:var(--accent)}`,
-    `<h1>Leaderboard</h1><p class="soft">Attended time building with AI, last 7 days. Imported history doesn't count.</p>
+    `<h1>Leaderboard</h1><p class="soft">Last 7 days. Imported history doesn't count.</p>
 ${rows.length ? `<div class="box" style="margin-top:1.5rem"><table>${list}</table></div>` : '<div class="box" style="margin-top:1.5rem"><p>Nobody has tracked any time this week yet.</p></div>'}`)
 }
 
@@ -648,7 +648,7 @@ function ownHTML({ projects, blocked, public: isPublic, listed }) {
 <details><summary><span class="ask">delete</span><span class="keep">keep it</span></summary><form method="post" action="../projects/delete"><input type="hidden" name="project" value="${esc(p.project)}">
 <p>Delete <b>${esc(p.project)}</b>? Its time is erased for good, and the name goes on your blocked list so it doesn't come back.</p><button>Yes, delete it</button></form></details></li>`).join('')
   return `<h2 id="yours">Your projects, all time</h2><div class="box">${projects.length ? `<ul class="own">${rows}</ul>` : '<p class="soft">No projects yet.</p>'}</div>
-<h2 id="blocked">Blocked names</h2><div class="box"><p class="soft">These never show on your profile or the leaderboard, even if your computer keeps syncing them.</p>
+<h2 id="blocked">Blocked names</h2><div class="box"><p class="soft">Hidden from your profile and the leaderboard, even if synced.</p>
 <form class="add" method="post" action="../projects/block"><input name="project" required maxlength="200" placeholder="project name" aria-label="Project name to block" autocomplete="off" autocapitalize="off"><button>Block</button></form>
 <ul class="own">${blocked.map((n) => `<li><span class="name">${esc(n)}</span><form method="post" action="../projects/unblock"><input type="hidden" name="project" value="${esc(n)}"><button class="plain">unblock</button></form></li>`).join('')}</ul></div>
 ${board}
@@ -673,15 +673,15 @@ rect.c0{fill:var(--code-bg)}rect.c1{fill:color-mix(in srgb,var(--accent) 30%,var
 .own details p{margin:0 0 .75rem;overflow-wrap:anywhere}.own button,.add button{border:2px solid var(--fg);border-radius:.6rem;padding:.45rem .9rem;background:var(--accent);color:var(--bg);font:inherit;cursor:pointer}
 .own li>form{grid-column:3;text-align:right}.add{display:flex;gap:.6rem;margin:.75rem 0}.add input{flex:1;min-width:0;border:2px solid var(--fg);border-radius:.6rem;padding:.5rem .8rem;background:var(--code-bg);color:var(--fg);font:inherit}
 button.plain{padding:0;border:0;background:none;color:var(--link);font:inherit;text-decoration:underline;cursor:pointer}`,
-    `<h1 id="h">${esc(handle)}</h1><p class="soft"><span class="live"></span>Attended time building with AI. Updates live. <a href="../leaderboard">Leaderboard</a></p>
+    `<h1 id="h">${esc(handle)}</h1><p class="soft"><span class="live"></span>Live. <a href="../leaderboard">Leaderboard</a></p>
 <div class="tiles"><div class="box"><b id="today">–</b><span>today</span></div><div class="box"><b id="week">–</b><span id="weekd">last 7 days</span></div>
 <div class="box"><b id="streak">–</b><span id="streakd">day streak</span></div><div class="box"><b id="best">–</b><span id="bestd">best day</span></div></div>
 <h2>Last 6 months</h2><div class="box"><svg id="heat" role="img" aria-label="Attended time per day, last 6 months"></svg>
-<p class="soft" style="font-size:.9rem" id="picked">Tap a square to see that day.</p></div>
+<p class="soft" style="font-size:.9rem" id="picked"></p></div>
 <h2>Where your attention went</h2><div class="box"><div class="split" id="split"></div><div class="legend" id="splitl"></div></div>
 ${own ? ownHTML(own) : `<h2>Projects, last 30 days</h2><div class="box"><table id="projects"></table></div>
 <div id="imp" hidden><h2>Imported history (unverified)</h2><div class="box"><table id="imported"></table></div></div>
-<p class="soft" style="margin-top:2rem;font-size:.95rem">Is this you? <a href="../auth/login?manage=1" rel="nofollow">Sign in to delete or block projects</a></p>`}
+<p class="soft" style="margin-top:2rem;font-size:.95rem"><a href="../auth/login?manage=1" rel="nofollow">Sign in to delete or block projects</a></p>`}
 <script>
 const handle=${h},tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",NS="http://www.w3.org/2000/svg";
 ${FMT_JS}

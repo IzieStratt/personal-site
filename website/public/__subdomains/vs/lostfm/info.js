@@ -37,7 +37,7 @@ function numbers(s) {
   }
   if (s.first) cards.push(stat('first listen', date(s.first)))
   if (s.last) cards.push(stat('last listen', ago(s.last), when(s.last)))
-  const note = s.full ? '' : `<p class="note muted">Only her top lists and last 50 plays are published so far, so older plays and the first listen aren't shown.</p>`
+  const note = s.full ? '' : `<p class="note muted">Covers her top lists and last 50 plays only.</p>`
   return `<dl class="stats">${cards.join('')}</dl>${note}`
 }
 

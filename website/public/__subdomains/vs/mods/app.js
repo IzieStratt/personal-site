@@ -228,7 +228,7 @@ async function loadBase(source) {
     baseName.textContent = `${file.name} (${baseW} x ${baseH})`
   }
   await layout()
-  setStatus('Ready. Nothing was uploaded.')
+  setStatus('Ready.')
 }
 
 baseInput.addEventListener('change', async () => {
@@ -294,7 +294,7 @@ document.querySelector('#png').addEventListener('click', () => {
   link.download = 'mods.png'
   link.href = canvas.toDataURL('image/png')
   link.click()
-  setStatus('PNG exported locally (the frame currently shown).')
+  setStatus('PNG exported (current frame).')
 })
 
 document.querySelector('#download').addEventListener('click', async () => {
@@ -319,7 +319,7 @@ document.querySelector('#download').addEventListener('click', async () => {
     link.click()
     resultImg.src = resultUrl
     resultWrap.hidden = false
-    setStatus(`GIF exported locally (${frames.length} frames, ${Math.round(bytes.length / 1024)} KB).`)
+    setStatus(`GIF exported (${frames.length} frames, ${Math.round(bytes.length / 1024)} KB).`)
   } catch (error) {
     setStatus(`GIF export failed: ${error.message}`)
   }
