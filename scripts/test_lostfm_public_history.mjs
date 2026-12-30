@@ -134,6 +134,14 @@ test('invalid paging returns 400 and submit-listens stores original artist names
   })
 })
 
+test('the inbox hands separate artist names back to the scrobbler, only when a play has them', () => {
+  const { store } = fixture()
+  store.submit(hash, { type: 'import', listens: [{ ...special, listened_at: now - 3, track: 'With' }, { ...special, listened_at: now - 2, track: 'Without', artist_names: undefined }] }, now)
+  const listens = store.inbox(hash, 0, now).listens
+  assert.deepEqual(listens.find((l) => l.track === 'With').artist_names, ['Tyler, The Creator', 'Guest'])
+  assert.ok(!('artist_names' in listens.find((l) => l.track === 'Without')))
+})
+
 test('deleting a token removes its Spotify link, and the sync purges links already orphaned', async () => {
   const { db, store } = fixture()
   const linked = () => db.prepare('SELECT token FROM spotify_sources').all().map((r) => r.token)

@@ -598,9 +598,9 @@ export class LostfmStore extends DurableObject {
     const tok = this.sql.exec('SELECT now_playing, now_playing_at FROM tokens WHERE hash = ?', hash).toArray()[0]
     if (!tok) return null
     const listens = this.sql.exec(
-      'SELECT id, listened_at, artist, track, album, url, player FROM listens WHERE token = ? AND id > ? ORDER BY id LIMIT 1000',
+      'SELECT id, listened_at, artist, track, album, url, player, artist_names FROM listens WHERE token = ? AND id > ? ORDER BY id LIMIT 1000',
       hash, after,
-    ).toArray()
+    ).toArray().map(({ artist_names, ...l }) => (artist_names ? { ...l, artist_names: JSON.parse(artist_names) } : l))
     const np = tok.now_playing && now - tok.now_playing_at < NOW_PLAYING_TTL ? JSON.parse(tok.now_playing) : null
     return { listens, next: listens.length ? listens.at(-1).id : after, more: listens.length === 1000, now_playing: np }
   }
