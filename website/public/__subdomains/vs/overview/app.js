@@ -544,13 +544,50 @@ document.addEventListener('click', event => {
 const clearDialog = document.querySelector('#clear-dialog');
 document.querySelector('#clear-data').addEventListener('click', () => clearDialog.showModal());
 document.querySelector('#cancel-clear').addEventListener('click', () => clearDialog.close());
-document.querySelector('#confirm-clear').addEventListener('click', () => {
+// lostfm also keeps plays (and maybe a Spotify link) on the server, and its token is the only way to delete them
+async function deleteLostfmToken() {
+  let token = null;
+  try { token = localStorage.getItem('lostfm.inboxToken'); } catch {}
+  if (!token) return true;
+  try {
+    const r = await fetch('/lostfm/api/token/delete', { method: 'POST', headers: { authorization: `Token ${token}` }, signal: AbortSignal.timeout(8000) });
+    return r.ok || r.status === 401; // 401: already deleted
+  } catch { return false; }
+}
+// resolves false when a database is still there (open in another tab, or the browser refused)
+function deleteDatabase(name) {
+  return new Promise(resolve => {
+    try {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = () => resolve(true);
+      request.onerror = request.onblocked = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+document.querySelector('#confirm-clear').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const status = document.querySelector('#clear-status');
+  button.disabled = true;
+  status.textContent = 'Clearing…';
+  // server first: if it fails, keep the token so it can be tried again
+  if (!await deleteLostfmToken()) {
+    status.textContent = "Couldn't reach lostfm to delete your server data. Nothing was cleared, try again.";
+    button.disabled = false;
+    return;
+  }
+  const cleared = await Promise.all(['lostfm', 'slander-maker'].map(deleteDatabase));
+  // no await after this until the reload, so the page can't save anything back
   localStorage.clear();
   sessionStorage.clear();
   document.cookie.split(';').forEach(cookie => {
     const name = cookie.split('=')[0].trim();
     if (name) document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`;
   });
+  if (cleared.includes(false)) {
+    status.textContent = 'Almost done. Close other vs.izie.top tabs, then clear again.';
+    button.disabled = false;
+    return;
+  }
   clearDialog.close();
   window.location.reload();
 });

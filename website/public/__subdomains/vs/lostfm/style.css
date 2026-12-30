@@ -239,3 +239,5 @@ button.small { min-height: 28px; padding: 2px var(--s3); font-size: .85rem; vert
 .stat small { color: var(--muted); font-size: .85rem; }
 .rows.plain-rows li { grid-template-columns: minmax(0, 1fr) auto; border-bottom: 1.5px dashed var(--line); border-radius: 0; }
 .note { font-size: .95rem; }
+/* long destructive labels wrap on narrow screens */
+#tok-del { white-space: normal; max-width: 100%; }

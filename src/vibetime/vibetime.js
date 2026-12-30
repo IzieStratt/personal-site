@@ -681,7 +681,7 @@ button.plain{padding:0;border:0;background:none;color:var(--link);font:inherit;t
 <h2>Where your attention went</h2><div class="box"><div class="split" id="split"></div><div class="legend" id="splitl"></div></div>
 ${own ? ownHTML(own) : `<h2>Projects, last 30 days</h2><div class="box"><table id="projects"></table></div>
 <div id="imp" hidden><h2>Imported history (unverified)</h2><div class="box"><table id="imported"></table></div></div>
-<p class="soft" style="margin-top:2rem;font-size:.95rem"><a href="../auth/login?manage=1" rel="nofollow">Sign in to delete or block projects</a></p>`}
+<p class="soft" style="margin-top:2rem;font-size:.95rem">Is this you? <a href="../auth/login?manage=1" rel="nofollow">Sign in to delete or block projects</a></p>`}
 <script>
 const handle=${h},tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC",NS="http://www.w3.org/2000/svg";
 ${FMT_JS}

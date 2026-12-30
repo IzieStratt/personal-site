@@ -42,7 +42,7 @@
         <label>tile PNG (used as-is, starts as neocat)
           <input type="file" id="file" accept="image/png">
         </label>
-        <p class="hint"><code>frames × |dx|</code> must be a whole multiple of the tile width (and likewise for <code>dy</code> and height), or the loop will jump.</p>
+        <p class="hint">Spacing is the gap between tiles: 0 adds none, negative overlaps them. <code>frames × |dx|</code> must be a whole multiple of the tile width (and likewise for <code>dy</code> and height), or the loop will jump.</p>
         <div class="row">
           <label>canvas <input type="number" id="size" min="1" max="128" step="1" value="112"></label>
           <label>frames <input type="number" id="frames" min="1" step="1" value="10"></label>

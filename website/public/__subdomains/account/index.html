@@ -41,7 +41,7 @@
       <section id="signed-out" hidden>
         <div class="hca-way" style="margin-top: 1.5rem" hidden>
           <div class="actions"><button type="button" id="hca-login">continue with hack club</button></div>
-          <p class="hint">we only get your hack club ID, slack ID and whether you're verified.</p>
+          <p class="hint">signs you in, or makes an account. we only get your hack club ID, slack ID and whether you're verified.</p>
         </div>
         <h2>sign in</h2>
         <form id="login-form" class="row" novalidate>
@@ -68,7 +68,7 @@
         </form>
 
         <h2>domains</h2>
-        <p class="hint">once verified, only you can comment with it.</p>
+        <p class="hint">prove a domain is yours with a DNS record. once verified, only you can comment with it.</p>
         <form id="add-domain" class="row">
           <label><span>domain</span><input name="domain" type="text" placeholder="example.com" autocomplete="url" required></label>
           <div class="actions"><button type="submit">add</button></div>
@@ -76,7 +76,7 @@
         <ol id="domains" class="cards"></ol>
 
         <h2>connected</h2>
-        <p class="hint">the token is checked once and never stored.</p>
+        <p class="hint">link your vibetime or hmojis account with its token. the token is checked once and never stored.</p>
         <ol id="links" class="cards"></ol>
         <form id="link" class="row">
           <label><span>service</span><select name="service" data-fancy><option value="vibetime">vibetime (API token from your vibetime config)</option><option value="hmojis">hmojis (your hmoji token)</option></select></label>

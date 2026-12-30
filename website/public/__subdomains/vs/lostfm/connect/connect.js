@@ -42,7 +42,8 @@ function db() {
   dbPromise ||= new Promise((res, rej) => {
     const req = indexedDB.open('lostfm', 1)
     req.onupgradeneeded = () => req.result.createObjectStore('listens', { keyPath: 'id' })
-    req.onsuccess = () => res(req.result)
+    // close (and reopen next time) when another page wants to delete the database
+    req.onsuccess = () => { req.result.onversionchange = () => { req.result.close(); dbPromise = null }; res(req.result) }
     req.onerror = () => rej(req.error)
   })
   return dbPromise
@@ -152,7 +153,7 @@ async function syncInbox() {
   let after = Number(store.get('lostfm.inboxAfter') || 0), np = null
   for (let i = 0; i < 50; i++) {
     const r = await fetch(`../api/inbox?after=${after}`, { headers: { authorization: `Token ${token}` }, cache: 'no-store' })
-    if (r.status === 401) { store.set('lostfm.inboxToken', null); throw new Error('Your scrobble token was deleted. Make a new one.') }
+    if (r.status === 401) { store.set('lostfm.inboxToken', null); store.set('lostfm.serverSpotify', null); throw new Error('Your scrobble token was deleted. Make a new one.') }
     if (!r.ok) throw new Error(`Inbox said ${r.status}`)
     const body = await r.json()
     await putListens(body.listens.map((l) => ({
@@ -288,8 +289,9 @@ function takeServerFragment() {
 function renderToken() {
   const token = store.get('lostfm.inboxToken')
   $('#token-box').hidden = !token
+  const delLabel = store.get('lostfm.serverSpotify') === '1' ? ' Delete token & disconnect Spotify' : ' Delete token'
   $('#token-actions').innerHTML = token
-    ? `<button id="tok-del" class="danger">${icon('trash')} Delete token</button>`
+    ? `<button id="tok-del" class="danger">${icon('trash')}${delLabel.replace('&', '&amp;')}</button>`
     : `<button id="tok-new" class="primary">${icon('key')} Make a scrobble token</button>`
   if (token) {
     $('#token-url').textContent = `${location.origin}/lostfm/1/submit-listens`
@@ -300,8 +302,9 @@ function renderToken() {
   })
   $('#tok-del')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget
-    if (!confirmClick(b, ' Click again: also deletes plays stored on the server', ' Delete token')) return
-    if (await deleteToken()) { renderSources(); tokenMessage('Token and server copy deleted. Plays in this browser are kept.', 'ok') }
+    const server = store.get('lostfm.serverSpotify') === '1'
+    if (!confirmClick(b, ' Click again: deletes plays, disconnects Spotify', delLabel)) return
+    if (await deleteToken()) { renderSources(); tokenMessage(`Token and server plays deleted${server ? ', server Spotify disconnected' : ''}. Plays in this browser are kept.`, 'ok') }
     else tokenMessage("Couldn't reach lostfm to delete the token. Nothing was changed; try again.", 'err')
   })
 }
@@ -478,6 +481,8 @@ if (store.get('lostfm.refresh') && !ownClientId() && !store.get('lostfm.legacyAp
 
 ;(async () => {
   takeServerFragment()
+  // a server link can't outlive its token; older versions left this flag behind
+  if (!store.get('lostfm.inboxToken')) store.set('lostfm.serverSpotify', null)
   renderSources()
   try { await finishLogin() } catch (e) { setStatus('#spotify-status', e.message, 'err') }
   renderSources()

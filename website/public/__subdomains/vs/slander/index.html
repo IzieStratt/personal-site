@@ -1215,7 +1215,7 @@ function db() {
   return new Promise((ok, bad) => {
     const r = indexedDB.open('slander-maker', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => bad(r.error);
   });
 }
 async function kv(mode, fn) {
