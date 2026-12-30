@@ -457,6 +457,8 @@ export class LostfmStore extends DurableObject {
   }
 
   deleteToken(hash) {
+    // the Spotify link goes too, or the cron sync would keep collecting plays for a deleted token
+    this.sql.exec('DELETE FROM spotify_sources WHERE token = ?', hash)
     this.sql.exec('DELETE FROM listens WHERE token = ?', hash)
     this.sql.exec('DELETE FROM tokens WHERE hash = ?', hash)
   }
@@ -513,6 +515,8 @@ export class LostfmStore extends DurableObject {
   }
 
   async syncSpotifyDue(now) {
+    // links left behind by tokens deleted before deleteToken removed them, and what they collected since
+    for (const { token } of this.sql.exec('SELECT token FROM spotify_sources WHERE token NOT IN (SELECT hash FROM tokens)').toArray()) this.deleteToken(token)
     const due = this.sql.exec("SELECT token FROM spotify_sources WHERE status = 'ok' AND last_sync <= ? ORDER BY last_sync LIMIT ?", now - SYNC_EVERY, SYNC_BATCH).toArray()
     for (const { token } of due) {
       try {
@@ -548,6 +552,8 @@ export class LostfmStore extends DurableObject {
       return r.json()
     }
     const recent = await api(`/me/player/recently-played?limit=50${src.cursor ? `&after=${src.cursor}` : ''}`)
+    // the token can be deleted, or Spotify disconnected, while Spotify is answering
+    if (!this.tokenExists(token) || !this.sql.exec('SELECT 1 FROM spotify_sources WHERE token = ?', token).toArray().length) return
     const { rows, newest } = spotifyRecentToRows(recent?.items)
     let added = 0
     for (const l of rows) {

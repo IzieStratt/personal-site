@@ -22,21 +22,19 @@
       <header class="section-head" id="content" tabindex="-1" style="margin-bottom: var(--s5)">
         <div>
           <h1 style="font-size: clamp(2rem, 6vw, 2.8rem)">Track your own listening</h1>
-          <p class="muted" style="margin: var(--s2) 0 0; max-width: 40rem">Your history stays in this browser. Nothing is uploaded except plays your scrobbler sends to your private inbox, which this page then pulls in.</p>
+          <p class="muted" style="margin: var(--s2) 0 0; max-width: 40rem">Scrobbler and server-synced Spotify plays are stored on izie's server. Everything else stays in this browser.</p>
         </div>
       </header>
 
       <div class="steps">
         <div class="card source" id="spotify-card">
-          <h2><span data-icon="spotify"></span> Spotify</h2>
-          <p class="muted">Reads what you play, live.
-            <span class="tip"><button type="button" class="tip-btn" aria-label="How syncing works" aria-describedby="tip-sync" aria-expanded="false"><span data-icon="info"></span></button><span role="tooltip" id="tip-sync">Connect on izie's server and it keeps syncing every few minutes, even with no tab open. A browser-only connection only syncs while this page is open, and Spotify only remembers your last 50 plays.</span></span></p>
+          <h2><span data-icon="spotify"></span> Spotify <span class="tip"><button type="button" class="tip-btn" aria-label="How syncing works" aria-describedby="tip-sync" aria-expanded="false"><span data-icon="info"></span></button><span role="tooltip" id="tip-sync">Connect on izie's server and it keeps syncing every few minutes, even with no tab open. A browser-only connection only syncs while this page is open, and Spotify only remembers your last 50 plays.</span></span></h2>
 
           <div class="actions" id="spotify-actions"><button class="primary" disabled>Loading…</button></div>
           <div id="own-app-setup">
             <details class="setup-box" id="own-app-details">
               <summary class="btn primary"><span data-icon="spotify"></span> Set up Spotify</summary>
-            <p>Connect through your own free Spotify app. It takes about 3 minutes, and you're automatically allowed in.
+            <p>Your own free Spotify app.
               <span class="tip"><button type="button" class="tip-btn" aria-label="Why your own app?" aria-describedby="tip-why" aria-expanded="false"><span data-icon="info"></span></button><span role="tooltip" id="tip-why">Spotify limits each app to 5 people unless it's run by a company, so everyone brings their own. lostfm never sees a secret: your browser talks to Spotify directly, and the Client ID stays in this browser.</span></span></p>
             <ol class="setup">
               <li>Open the <a href="https://developer.spotify.com/dashboard/create" rel="noopener noreferrer" target="_blank">Spotify developer dashboard</a> and log in.</li>
@@ -60,7 +58,6 @@
 
         <div class="card source" id="apple-card">
           <h2><span data-icon="apple"></span> Apple Music &amp; others</h2>
-          <p class="muted">Get a private scrobble token, then point a scrobbler at lostfm. It speaks the ListenBrainz API, so most scrobblers work.</p>
           <div class="actions" id="token-actions"><button class="primary" disabled>Loading…</button></div>
           <div id="token-box" hidden>
             <span class="muted" id="token-url-label">API URL</span>
@@ -96,7 +93,6 @@
 
         <div class="card source">
           <h2><span data-icon="upload"></span> Import history</h2>
-          <p class="muted">Bring your past plays. Importing the same file twice won't double-count.</p>
           <div class="actions">
             <label class="btn" for="import"><span data-icon="upload"></span> Choose a file</label>
             <input id="import" class="visually-hidden" type="file" multiple accept=".csv,.json,application/json,text/csv">

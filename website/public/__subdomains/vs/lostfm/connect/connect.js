@@ -300,8 +300,8 @@ function renderToken() {
   })
   $('#tok-del')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget
-    if (!confirmClick(b, ' Click again to delete', ' Delete token')) return
-    if (await deleteToken()) { renderSources(); tokenMessage('Token deleted. Plays already pulled in are kept.', 'ok') }
+    if (!confirmClick(b, ' Click again: also deletes plays stored on the server', ' Delete token')) return
+    if (await deleteToken()) { renderSources(); tokenMessage('Token and server copy deleted. Plays in this browser are kept.', 'ok') }
     else tokenMessage("Couldn't reach lostfm to delete the token. Nothing was changed; try again.", 'err')
   })
 }
@@ -324,6 +324,7 @@ async function deleteToken() {
     } catch { return false }
   }
   store.set('lostfm.inboxToken', null); store.set('lostfm.inboxAfter', null); store.set('lostfm.inboxLast', null)
+  store.set('lostfm.serverSpotify', null)
   return true
 }
 // a message the person just triggered stays put for a while instead of being replaced by the next sync
@@ -413,7 +414,7 @@ $('#own-app-form').addEventListener('submit', (ev) => {
   if (v !== ownClientId() && store.get('lostfm.refresh')) forgetSpotify() // a login from another app can't be refreshed with this one
   if (!store.set('lostfm.clientId', v)) return setStatus('#spotify-status', STORAGE_BLOCKED, 'err')
   editingClientId = false
-  setStatus('#spotify-status', 'Saved. Now click Connect Spotify.', 'ok')
+  setStatus('#spotify-status', 'Saved. Now click Connect with my own app.', 'ok')
   renderSources()
   $('#sp-on')?.focus()
 })
@@ -432,8 +433,8 @@ $('#wipe').addEventListener('click', async (ev) => {
   store.set('lostfm.artistImages', null); artistImages = new Map()
   nowPlaying = null
   setStatus('#data-status', tokenGone
-    ? 'Deleted. Spotify is disconnected and your scrobble token is gone.'
-    : "Deleted your plays and disconnected Spotify, but couldn't reach lostfm to delete your scrobble token. Click Delete token to try again.", tokenGone ? 'ok' : 'err')
+    ? 'Deleted.'
+    : "Deleted from this browser, but the server copy is still there. Click Delete token to try again.", tokenGone ? 'ok' : 'err')
   renderSources(); draw(true)
 })
 document.addEventListener('click', async (ev) => {

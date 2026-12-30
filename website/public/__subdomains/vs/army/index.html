@@ -42,7 +42,7 @@
         <label>tile PNG (used as-is, starts as neocat)
           <input type="file" id="file" accept="image/png">
         </label>
-        <p class="hint">Spacing is the density control: it sets the step between copies (tile + spacing): 0 packs them as your PNG is, positive adds a transparent gap, negative overlaps them. The loop and seam rules use that step. For emoji that sit side by side in Slack, make the canvas a multiple of the (padded) tile width, or the pattern breaks at each emoji edge. The square preset resamples neocat to 42×42 so stacked emoji line up too. Tight-crop your sprite first. The PNG itself is the repeating tile, so it should tile seamlessly. Also, <code>frames × |dx|</code> must be a whole multiple of the tile width (and likewise for <code>dy</code> and height), or the loop will jump.</p>
+        <p class="hint"><code>frames × |dx|</code> must be a whole multiple of the tile width (and likewise for <code>dy</code> and height), or the loop will jump.</p>
         <div class="row">
           <label>canvas <input type="number" id="size" min="1" max="128" step="1" value="112"></label>
           <label>frames <input type="number" id="frames" min="1" step="1" value="10"></label>

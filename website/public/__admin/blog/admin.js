@@ -177,7 +177,7 @@ $('publish').addEventListener('click', async () => {
   }
 })
 $('delete').addEventListener('click', async () => {
-  const what = state.server ? 'the draft and its attached files are removed' : 'the md file only; attached files and archives stay in /cdn'
+  const what = state.server ? 'the draft and its attached files are removed' : `${state.published ? 'removes the post from the site; ' : ''}its files and archives stay in /cdn`
   if (!confirm(`delete "${$('title').value}"? (${what})`)) return
   await api('DELETE', `/api/posts/${state.slug}`)
   location.href = '/admin/'

@@ -47,8 +47,6 @@ boxStyle.textContent = `
 .text-box i[data-handle="sw"] { left: -8px; bottom: -8px; cursor: nesw-resize; }
 .text-box i[data-handle="se"] { right: -8px; bottom: -8px; cursor: nwse-resize; }`
 document.head.appendChild(boxStyle)
-const hint = document.querySelector('.hint')
-if (hint) hint.textContent = 'Drag the dashed text box to move it; drag a corner to resize. Text wraps and shrinks to fit inside it. ' + hint.textContent
 
 function syncBox() {
   boxEl.style.left = `${box.x / 128 * 100}%`
@@ -104,7 +102,7 @@ function loadBuiltInImage() {
   const image = new Image()
   image.onload = () => {
     baseImage = image
-    status.textContent = 'Built-in Goog image loaded. Add an overlay or message.'
+    status.textContent = ''
     render()
   }
   image.src = 'goog-image.png'
@@ -341,7 +339,7 @@ async function acceptFile(input, kind) {
       overlayImage = image
       overlayName.textContent = `${file.name} (${image.width} x ${image.height})`
     }
-    status.textContent = 'Rendered locally. Nothing was uploaded.'
+    status.textContent = ''
     render()
   } catch {
     status.textContent = 'That image could not be opened by this browser.'
@@ -391,7 +389,7 @@ document.querySelector('#download').addEventListener('click', () => {
   link.download = 'googer-overlay.png'
   link.href = canvas.toDataURL('image/png')
   link.click()
-  status.textContent = 'PNG exported locally.'
+  status.textContent = 'PNG exported.'
 })
 
 document.querySelector('#copy').addEventListener('click', async () => {

@@ -133,3 +133,18 @@ test('invalid paging returns 400 and submit-listens stores original artist names
     artist_names: ['Tyler, The Creator', 'Guest'], spotify_id: 'https://open.spotify.com/track/aA9',
   })
 })
+
+test('deleting a token removes its Spotify link, and the sync purges links already orphaned', async () => {
+  const { db, store } = fixture()
+  const linked = () => db.prepare('SELECT token FROM spotify_sources').all().map((r) => r.token)
+  store.linkSpotify(hash, false, 'sealed', now)
+  store.deleteToken(hash)
+  assert.deepEqual(linked(), [])
+  // a link orphaned by the old deleteToken, with a play it collected afterwards
+  db.exec(`INSERT INTO spotify_sources (token, refresh, status) VALUES ('${hash}', 'sealed', 'ok')`)
+  db.exec(`INSERT INTO listens (token, listened_at, artist, track) VALUES ('${hash}', ${now}, 'A', 'B')`)
+  store.submit(another, { type: 'single', listens: [special] }, now)
+  assert.equal(await store.syncSpotifyDue(now), 0)
+  assert.deepEqual(linked(), [])
+  assert.deepEqual(db.prepare('SELECT token FROM listens').all().map((r) => r.token), [another])
+})
