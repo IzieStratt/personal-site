@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS comments (
   site       TEXT,                                   -- bare domain, shown as a link
   email      TEXT,                                   -- private: never sent to browsers
   body       TEXT    NOT NULL,                       -- markdown, rendered in the browser
-  status     TEXT    NOT NULL DEFAULT 'pending',     -- pending | approved | hidden
+  status     TEXT    NOT NULL DEFAULT 'pending',     -- pending | approved | hidden | deleted
   created    TEXT    NOT NULL,                       -- ISO 8601 UTC
   ip_hash    TEXT                                    -- sha-256 of ip + salt, for rate limiting only
 );
