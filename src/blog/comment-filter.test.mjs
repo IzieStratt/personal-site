@@ -16,6 +16,8 @@ test('blocks slurs, including stretched, spaced and leetspeak versions', () => {
     assert.ok(hasBlockedWord(decoded.split('').join('   ')), 'multiple spaces between letters')
     assert.ok(hasBlockedWord(decoded.split('').join('.')), 'punctuation between letters')
   }
+  assert.ok(hasBlockedWord(rot13('s nttbg')), 'slur separated after its first letter')
+  assert.ok(hasBlockedWord(rot13('sttbg')), 'slur with an omitted vowel')
 })
 
 test('keeps targeted self-harm language blocked as a separate rule', () => {
@@ -93,6 +95,13 @@ test('the comment api rejects slurs and self-harm language, but stores profanity
   const [slurStatus, slurData] = await post(rot13('snttbg'), inserts)
   assert.equal(slurStatus, 400)
   assert.equal(slurData.error, "couldn't post your comment, it has a slur in it. your text is still here, reword it and try again.")
+  assert.equal(inserts.length, 0)
+
+  for (const evasion of [rot13('s nttbg'), rot13('sttbg')]) {
+    const [status, data] = await post(evasion, inserts)
+    assert.equal(status, 400)
+    assert.match(data.error, /slur/)
+  }
   assert.equal(inserts.length, 0)
 
   const [phraseStatus, phraseData] = await post(rot13('xlf'), inserts)
