@@ -38,7 +38,29 @@
 
   const day = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`
 
+  const transientDeletionTokens = {}
+  function deletionTokens() {
+    try { return { ...transientDeletionTokens, ...(JSON.parse(localStorage.getItem('comment-delete-tokens') || '{}') || {}) } } catch { return { ...transientDeletionTokens } }
+  }
+  function saveDeletionToken(id, token) {
+    transientDeletionTokens[id] = token
+    try {
+      const tokens = deletionTokens()
+      tokens[id] = token
+      localStorage.setItem('comment-delete-tokens', JSON.stringify(tokens))
+    } catch {}
+  }
+  function forgetDeletionToken(id) {
+    delete transientDeletionTokens[id]
+    try {
+      const tokens = deletionTokens()
+      delete tokens[id]
+      localStorage.setItem('comment-delete-tokens', JSON.stringify(tokens))
+    } catch {}
+  }
+
   function render(comments) {
+    const tokens = deletionTokens()
     const kids = new Map()
     for (const c of comments) {
       const key = c.parent ?? 0
@@ -51,12 +73,15 @@
       return `<ol class="${parent ? 'replies' : 'thread'}">${items.map((c) => `
         <li id="comment-${c.id}">
           <article class="comment">
-            <header>
-              <strong>${esc(c.name)}</strong>${c.account ? ` <span class="acct" title="signed in with an izie account">✓ @${esc(c.account)}</span>` : ''}${c.site ? ` <a class="site" href="https://${esc(c.site)}" rel="nofollow ugc noopener" target="_blank">${esc(c.site)}</a>` : ''}
-              <time datetime="${esc(c.created)}">${day(c.created)}</time>
-            </header>
-            <div class="text">${markdown(c.body)}</div>
-            <button type="button" class="reply" data-id="${c.id}" aria-label="reply to ${esc(c.name)}">reply</button>
+            ${c.status === 'deleted'
+              ? `<header><strong>comment deleted</strong><time datetime="${esc(c.created)}">${day(c.created)}</time></header><div class="text"><p>this comment was deleted by its author.</p></div>`
+              : `<header>
+                <strong>${esc(c.name)}</strong>${c.account ? ` <span class="acct" title="signed in with an izie account">✓ @${esc(c.account)}</span>` : ''}${c.site ? ` <a class="site" href="https://${esc(c.site)}" rel="nofollow ugc noopener" target="_blank">${esc(c.site)}</a>` : ''}
+                <time datetime="${esc(c.created)}">${day(c.created)}</time>
+              </header>
+              <div class="text">${markdown(c.body)}</div>
+              <button type="button" class="reply" data-id="${c.id}" aria-label="reply to ${esc(c.name)}">reply</button>
+              ${tokens[c.id] || (me && c.account === me.handle) ? `<button type="button" class="delete" data-id="${c.id}">delete</button>` : ''}`}
           </article>
           ${branch(c.id)}
         </li>`).join('')}</ol>`
@@ -117,9 +142,10 @@
       const res = await fetch(`/api/comments?post=${encodeURIComponent(post)}`)
       if (!res.ok) throw new Error(res.status)
       const data = await res.json()
-      render(data.comments)
       setMode(data.mode)
       if (data.mode !== 'off' && data.mode !== 'locked') setViewer(data.viewer, data.who)
+      else me = data.viewer
+      render(data.comments)
     } catch {
       list.innerHTML = '<p class="empty">comments are not available right now.</p>'
       form.hidden = true
@@ -135,7 +161,31 @@
     field('body').focus()
   }
 
-  root.addEventListener('click', (e) => {
+  root.addEventListener('click', async (e) => {
+    const deleteBtn = e.target.closest('button.delete, button.delete-pending')
+    if (deleteBtn) {
+      const id = deleteBtn.dataset.id
+      if (!window.confirm('delete your comment? replies will stay in the thread.')) return
+      deleteBtn.disabled = true
+      try {
+        const res = await fetch('/api/comments', {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id, token: deletionTokens()[id] }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || "couldn't delete your comment. try again.")
+        forgetDeletionToken(id)
+        status.className = 'comment-status'
+        status.textContent = 'your comment was deleted.'
+        await load()
+      } catch (err) {
+        status.className = 'comment-status bad'
+        status.textContent = err.message
+        deleteBtn.disabled = false
+      }
+      return
+    }
     const btn = e.target.closest('button.reply')
     if (btn) moveForm(btn)
   })
@@ -194,9 +244,19 @@
         localStorage.setItem('comment-name', field('name').value)
         if (!me) localStorage.setItem('comment-contact', field('contact').value)
       } catch {}
+      if (data.id && data.deleteToken) saveDeletionToken(data.id, data.deleteToken)
       field('body').value = ''
       moveForm(null)
-      status.textContent = data.status === 'approved' ? 'posted!' : 'thanks! it will show up once izie has read it.'
+      status.textContent = data.status === 'approved' ? 'posted!' : ''
+      if (data.status !== 'approved') {
+        status.append(document.createTextNode('thanks! it will show up once izie has read it. '))
+        const remove = document.createElement('button')
+        remove.type = 'button'
+        remove.className = 'delete-pending'
+        remove.dataset.id = data.id
+        remove.textContent = 'delete it'
+        status.append(remove)
+      }
       if (data.status === 'approved') load()
     } catch (err) {
       status.className = 'comment-status bad'
