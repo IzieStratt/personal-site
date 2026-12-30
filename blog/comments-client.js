@@ -189,7 +189,7 @@
         }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || 'something went wrong')
+      if (!res.ok) throw new Error(data.error || "couldn't post your comment. your text is still here, try again.")
       try {
         localStorage.setItem('comment-name', field('name').value)
         if (!me) localStorage.setItem('comment-contact', field('contact').value)

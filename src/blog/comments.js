@@ -4,6 +4,7 @@
 // Signed-in izie accounts (src/account/account.js) comment as themselves. A domain verified by an account can only be used
 // by that account, and the blog can be set to take comments only from verified accounts (settings key 'who').
 import { currentAccount, domainOwner, isVerified, verifiedDomains } from '../account/account.js'
+import { commentProblem } from './comment-filter.js'
 
 const MODES = ['review', 'open', 'off']
 const MAX_DEPTH = 4 // replies deeper than this attach to their depth-4 ancestor
@@ -93,8 +94,8 @@ export async function handleComments(request, env, url) {
   let parent = input.parent == null || input.parent === '' ? null : Number(input.parent)
 
   if (!/^[a-z0-9-]{1,120}$/.test(post)) return json({ error: 'bad post' }, 400)
-  if (!name || name.length > LIMITS.name) return json({ error: `name needs 1-${LIMITS.name} characters` }, 400)
-  if (!body || body.length > LIMITS.body) return json({ error: `comment needs 1-${LIMITS.body} characters` }, 400)
+  if (!name || name.length > LIMITS.name) return json({ error: `couldn't post your comment, the name needs 1-${LIMITS.name} characters. your text is still here.` }, 400)
+  if (!body || body.length > LIMITS.body) return json({ error: `couldn't post your comment, it needs 1-${LIMITS.body} characters. your text is still here.` }, 400)
   const account = await currentAccount(request, env)
   // signed-in comments always carry the account's own name, so nobody can post as someone else next to the ✓
   if (account) name = account.display_name
@@ -118,6 +119,8 @@ export async function handleComments(request, env, url) {
     }
     if (!account && owner) return json({ error: `${site} is verified by an izie account. sign in at account.izie.top to use it` }, 403)
   }
+  const problem = commentProblem({ name, body, site })
+  if (problem) return json({ error: problem }, 400)
   if ((await who(db)) === 'verified' && !(await isVerified(env, account))) {
     return json({ error: account
       ? 'comments are only open to verified accounts right now. link hack club or verify a domain at account.izie.top'
