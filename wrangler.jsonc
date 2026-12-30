@@ -74,6 +74,10 @@
   "vars": {
     // set to "true" to let any hmoji token holder PUT /hmojis/<id> directly,
     // not just you from scripts/hmoji.ts
+    // vs.izie.top/lostfm/1/user/izie/listens: izie's public, read-only play history (src/lostfm/API.md).
+    // ACCOUNT is the SHA-256 of the dedicated export token, not the token. Set PUBLIC to "false" to turn the feed off.
+    "LOSTFM_IZIE_HISTORY_ACCOUNT": "2072507178cd13cf3e1d41f9a47524b4fd8a3f8eb26bf4c3f5f05d6db407c5e9",
+    "LOSTFM_IZIE_HISTORY_PUBLIC": "true",
     "HMOJI_ALLOW_TOKEN_UPLOAD": "false",
     // the blog editor commits to this repo (secrets: GITHUB_TOKEN, BLOG_ADMIN_SETUP; see blog/README.md)
     "BLOG_REPO": "IzieStratt/personal-site",
