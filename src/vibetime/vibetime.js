@@ -590,7 +590,14 @@ ${TOGGLE_CSS}</style>
 // copy and check are Slack's glyphs, from sdmp.izie.top/icons
 function tokenPage(handle, base, tok) {
   return authPage(`<h1>Signed in as ${esc(handle)}</h1>
-<p>Paste this where <code>vibetime init</code> is waiting, or run it.</p>
+<p>No <code>vibetime</code> on this computer yet? Install it first, it asks for the line below.</p>
+<p style="margin:0">macOS or Linux</p>
+<div class="box"><code>curl -fsSL https://raw.githubusercontent.com/IzieStratt/vibetime/main/scripts/install.sh | sh</code></div>
+<p style="margin:0">Windows (PowerShell)</p>
+<div class="box"><code>irm https://raw.githubusercontent.com/IzieStratt/vibetime/main/scripts/install.ps1 | iex</code></div>
+<p style="margin:0">or with Homebrew</p>
+<div class="box"><code>brew install --cask IzieStratt/tap/vibetime &amp;&amp; vibetime init</code></div>
+<p>Then paste this where <code>vibetime init</code> is waiting, or run it.</p>
 <div class="box"><button type="button" id="copy" aria-label="Copy command" title="Copy"><svg class="i-copy" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M16.25 3a.75.75 0 0 1 .75.75v8.5a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 7.75 3zm0 11.5a2.25 2.25 0 0 0 2.25-2.25v-8.5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 5.5 3.75v8.5a2.25 2.25 0 0 0 2.25 2.25zM1.5 7.75v8.5a2.25 2.25 0 0 0 2.25 2.25h8.5a2.25 2.25 0 0 0 2.25-2.25V16H13v.25a.75.75 0 0 1-.75.75h-8.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 3.75 7H4V5.5h-.25A2.25 2.25 0 0 0 1.5 7.75" clip-rule="evenodd"/></svg><svg class="i-done" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><path fill="currentColor" d="M16.177 3.766a.75.75 0 0 1 1.146.968l-9.72 11.5-.06.063a.75.75 0 0 1-1.13-.121L2.633 10.7a.75.75 0 0 1 1.234-.852l3.223 4.669z"/></svg></button><span id="status" class="sr" role="status"></span><code id="cmd"><span class="g"><span class="f">vibetime login</span></span> <span class="g"><span class="f">-server</span> ${esc(base)}</span> <span class="g"><span class="f">-token</span> ${esc(tok)}</span></code></div>
 <p>For another computer, run the same command there. Keep it private: signing in again makes a new token and turns this one off.</p>
 <a href="${esc(base)}/u/${esc(handle)}">Your public profile</a>
