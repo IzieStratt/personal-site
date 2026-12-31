@@ -1,0 +1,9 @@
+# Emoji to keep off vs.izie.top/neosearch. One name per line, * matches anything.
+
+# upload test
+neocat-upload-test-tmp
+# auto-generated diagonal line pieces
+neocat_stretch_diag_*
+# stretch tiles dropped on 2026-11-20
+neobotter_stretch_*
+neoboykisser_stretch_*
